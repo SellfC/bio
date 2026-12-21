@@ -1,0 +1,196 @@
+@import "tailwindcss";
+
+:root {
+  --bg-obsidian: #05030a;
+  --surface-card: #0c0716;
+  --accent-violet: #8b5cf6;
+  --accent-amethyst: #c084fc;
+  --border-subtle: rgba(192, 132, 252, 0.16);
+  --border-hover: rgba(192, 132, 252, 0.34);
+  --text-primary: #f4f0fa;
+  --text-secondary: #a59bb8;
+  --text-muted: #706587;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-obsidian);
+    color: var(--text-primary);
+    color-scheme: dark;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-obsidian);
+    font-family: "Manrope", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role="button"] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(192, 132, 252, 0.72);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: "Unbounded", "Manrope", system-ui, sans-serif;
+}
+
+.font-mono-meta {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Atmospheric obsidian glass card */
+.bio-glass-surface {
+  background: linear-gradient(
+    165deg,
+    rgba(16, 10, 29, 0.84) 0%,
+    rgba(12, 7, 22, 0.78) 55%,
+    rgba(8, 5, 16, 0.88) 100%
+  );
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    0 24px 64px -20px rgba(0, 0, 0, 0.82),
+    0 0 0 1px rgba(139, 92, 246, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(22px) saturate(130%);
+  -webkit-backdrop-filter: blur(22px) saturate(130%);
+}
+
+/* Tactile press feedback on every input device (touch + pointer) */
+.interactive-row {
+  background: rgba(18, 12, 32, 0.62);
+  border: 1px solid rgba(192, 132, 252, 0.13);
+  transition:
+    transform 140ms var(--ease-out),
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.interactive-row:active {
+  transform: scale(0.98);
+  background: rgba(139, 92, 246, 0.14);
+}
+
+.interactive-pill {
+  background: rgba(18, 12, 32, 0.72);
+  border: 1px solid rgba(192, 132, 252, 0.16);
+  transition:
+    transform 130ms var(--ease-out),
+    border-color 180ms ease,
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+.interactive-pill:active {
+  transform: scale(0.96);
+}
+
+/* Gate hover affordances strictly to fine-pointer devices (prevents sticky hover on touch) */
+@media (hover: hover) and (pointer: fine) {
+  .interactive-row:hover {
+    border-color: var(--border-hover);
+    background: rgba(29, 19, 51, 0.78);
+    transform: translateY(-1px);
+  }
+
+  .interactive-row:hover:active {
+    transform: scale(0.985);
+  }
+
+  .interactive-pill:hover {
+    border-color: var(--border-hover);
+    background: rgba(139, 92, 246, 0.16);
+    color: var(--text-primary);
+  }
+
+  .avatar-trigger:hover .avatar-ring {
+    border-color: rgba(192, 132, 252, 0.56);
+    box-shadow: 0 0 28px -6px rgba(139, 92, 246, 0.48);
+  }
+}
+
+/* Subtle procedural grain texture (zero network request) */
+.grain-overlay {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  opacity: 0.032;
+}
+
+/* Static silhouette rim shadow applied OUTSIDE character-mask-fade to avoid border-box clip */
+.character-rim-shadow {
+  filter: drop-shadow(0 0 18px rgba(139, 92, 246, 0.28))
+    drop-shadow(0 8px 18px rgba(5, 3, 10, 0.68));
+}
+
+/* Soft bottom dissolution so character blends into the obsidian stage */
+.character-mask-fade {
+  mask-image: linear-gradient(to bottom, #000 0%, #000 76%, rgba(0, 0, 0, 0.55) 89%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 76%,
+    rgba(0, 0, 0, 0.55) 89%,
+    transparent 100%
+  );
+}
+
+/* Monochrome manga frames softened with noble amethyst silver-wash (avoids harsh white glare) */
+.manga-portrait-tone {
+  filter: contrast(1.08) brightness(0.84);
+}
+
+/* Compositor-only ambient animations */
+@keyframes character-breathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes curtain-pulse {
+  0%,
+  100% {
+    opacity: 0.64;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-character-breathe {
+  animation: character-breathe 6.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-curtain-pulse {
+  animation: curtain-pulse 3.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-character-breathe,
+  .animate-curtain-pulse {
+    animation: none;
+  }
+}
