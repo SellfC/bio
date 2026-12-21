@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { MotionConfig, useMotionValue, useReducedMotion } from "framer-motion";
+import { MotionConfig, useMotionValue } from "framer-motion";
 import { Toaster } from "sonner";
 import { BioCard } from "./components/BioCard";
 import { CharacterStage } from "./components/CharacterStage";
@@ -7,6 +7,7 @@ import { EnterCurtain } from "./components/EnterCurtain";
 import { profile as defaultProfile, type ProfileConfig } from "./config/profile";
 import { useAmbientAudio } from "./hooks/useAmbientAudio";
 import { useFinePointer } from "./hooks/useFinePointer";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 
 interface AppProps {
   config?: ProfileConfig;
@@ -19,7 +20,7 @@ export function App({ config = defaultProfile }: AppProps) {
   const [isEngaged, setIsEngaged] = useState(false);
 
   const isFinePointer = useFinePointer();
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const enablePointerFx = isFinePointer && !prefersReducedMotion;
 
   const audio = useAmbientAudio(config.audio);
@@ -41,7 +42,7 @@ export function App({ config = defaultProfile }: AppProps) {
     }
 
     const handlePointerMove = (event: PointerEvent) => {
-      if (event.pointerType && event.pointerType !== "mouse") return;
+      if (event.pointerType === "touch") return;
       const w = window.innerWidth || 1;
       const h = window.innerHeight || 1;
       pointerX.set((event.clientX / w) * 2 - 1);

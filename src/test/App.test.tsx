@@ -232,11 +232,62 @@ describe("Bio site interactions and invariants", () => {
     const curtainOverlay = curtainButton.parentElement;
     if (curtainOverlay) {
       expect(curtainOverlay.style.pointerEvents).toBe("none");
+      expect(curtainOverlay.inert).toBe(true);
+      expect(curtainOverlay).toHaveAttribute("aria-hidden", "true");
     }
 
     await waitFor(() => {
       expect(main).toHaveAttribute("aria-hidden", "false");
     });
+  });
+
+  it("rejects unsafe discord.url schemes, trims valid https URLs, and omits empty bio/status or dead mood controls", async () => {
+    const unsafeConfig: ProfileConfig = {
+      ...profile,
+      statusText: "   ",
+      bio: "",
+      moods: [],
+      discord: {
+        ...profile.discord,
+        url: "javascript:alert(1)",
+      },
+    };
+    const { unmount } = render(<App config={unsafeConfig} />);
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    expect(
+      screen.queryByRole("link", { name: /Открыть профиль Discord/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: profile.moodActionLabel }),
+    ).not.toBeInTheDocument();
+    expect(document.querySelectorAll("section p").length).toBe(0);
+    unmount();
+
+    const extremeValidConfig: ProfileConfig = {
+      ...profile,
+      nickname: "super_long_obsidian_nightowl_2026",
+      statusText: "очень длинный статус для проверки усечения без переполнения",
+      discord: {
+        ...profile.discord,
+        tag: "very_long_discord_handle_9999999",
+        url: "  https://discord.com/users/987654321  ",
+      },
+      audio: {
+        src: "audio/track.mp3",
+        title: "Long Ambient Track Title",
+        defaultVolume: 0.4,
+      },
+    };
+    render(<App config={extremeValidConfig} />);
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    const discordExternal = await screen.findByRole("link", {
+      name: /Открыть профиль Discord/i,
+    });
+    expect(discordExternal).toHaveAttribute("href", "https://discord.com/users/987654321");
+    expect(discordExternal).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.getByText(extremeValidConfig.nickname)).toBeInTheDocument();
   });
 
   it("handles empty moods array safely without crashing and exposes discord hint & audio title", async () => {
@@ -266,5 +317,67 @@ describe("Bio site interactions and invariants", () => {
     });
     fireEvent.click(characterBtn);
     expect(screen.getByText(edgeConfig.nickname)).toBeInTheDocument();
+  });
+
+  it("ignores stale async clipboard failures when a newer Discord copy succeeds", async () => {
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: () => void;
+    writeTextMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    document.execCommand = vi.fn().mockReturnValue(false);
+
+    render(<App />);
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    const discordBtn = await screen.findByRole("button", {
+      name: new RegExp(`Скопировать Discord: ${profile.discord.tag}`, "i"),
+    });
+
+    fireEvent.click(discordBtn);
+    fireEvent.click(discordBtn);
+
+    resolveSecond();
+    expect(await screen.findByText(/Discord скопирован/i)).toBeInTheDocument();
+
+    // First attempt settles late with failure — must not overwrite the newer success state
+    rejectFirst(new Error("Stale failure"));
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(screen.queryByText(/Не удалось скопировать/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Discord скопирован/i)).toBeInTheDocument();
+  });
+
+  it("handles rapid repeated mood switches and empty entry hint cleanly", async () => {
+    const noHintConfig: ProfileConfig = {
+      ...profile,
+      entry: {
+        prompt: profile.entry.prompt,
+        hint: "",
+      },
+    };
+    render(<App config={noHintConfig} />);
+    expect(screen.queryByText(profile.entry.hint)).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Enter" });
+    const switchBtn = await screen.findByRole("button", {
+      name: profile.moodActionLabel,
+    });
+
+    // 5 rapid clicks on 3 moods: (0 + 5) % 3 === 2 ("Отдыхаю")
+    for (let i = 0; i < 5; i++) {
+      fireEvent.click(switchBtn);
+    }
+    expect(await screen.findByText("Отдыхаю")).toBeInTheDocument();
   });
 });

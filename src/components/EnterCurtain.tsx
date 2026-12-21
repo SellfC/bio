@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 
 interface EnterCurtainProps {
   visible: boolean;
@@ -18,16 +19,24 @@ export function EnterCurtain({
   nickname,
   onEnter,
 }: EnterCurtainProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const enteredRef = useRef(false);
   const overlayRef = useRef<HTMLDivElement | null>(null);
 
   const triggerEnter = useCallback(() => {
     if (enteredRef.current) return;
     enteredRef.current = true;
-    // Drop pointer interception immediately before AnimatePresence freezes the exiting snapshot
+    // Drop pointer, keyboard, and AT interception immediately before AnimatePresence freezes the exiting snapshot
     if (overlayRef.current) {
       overlayRef.current.style.pointerEvents = "none";
+      overlayRef.current.inert = true;
+      overlayRef.current.setAttribute("aria-hidden", "true");
+      if (
+        overlayRef.current.contains(document.activeElement) &&
+        document.activeElement instanceof HTMLElement
+      ) {
+        document.activeElement.blur();
+      }
     }
     onEnter();
   }, [onEnter]);
@@ -56,7 +65,7 @@ export function EnterCurtain({
         <motion.div
           ref={overlayRef}
           key="enter-curtain"
-          className="fixed inset-0 z-50 flex min-h-[100dvh] w-full items-center justify-center bg-[#05030A]/96 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex min-h-[100dvh] w-full items-center justify-center bg-[#05030A]/[0.98]"
           initial={{ opacity: 1 }}
           exit={
             prefersReducedMotion
@@ -67,9 +76,9 @@ export function EnterCurtain({
                 }
               : {
                   opacity: 0,
-                  scale: 1.035,
+                  scale: 1.03,
                   pointerEvents: "none",
-                  transition: { duration: 0.42, ease: EASE_OUT, pointerEvents: { duration: 0 } },
+                  transition: { duration: 0.36, ease: EASE_OUT, pointerEvents: { duration: 0 } },
                 }
           }
         >
@@ -79,7 +88,7 @@ export function EnterCurtain({
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "radial-gradient(circle at 50% 48%, rgba(139, 92, 246, 0.13) 0%, rgba(12, 7, 22, 0.22) 34%, transparent 68%)",
+                "radial-gradient(circle at 50% 48%, rgba(139, 92, 246, 0.12) 0%, rgba(12, 7, 22, 0.2) 34%, transparent 66%)",
             }}
           />
 
@@ -89,17 +98,15 @@ export function EnterCurtain({
             aria-label={`${prompt} — ${nickname}`}
             className="group relative flex h-full w-full cursor-pointer flex-col items-center justify-center px-6 text-center focus-visible:outline-none"
           >
-            <div className="flex flex-col items-center gap-3 rounded-2xl px-8 py-6 transition-transform duration-150 ease-out group-active:scale-[0.97] group-focus-visible:ring-2 group-focus-visible:ring-[#C084FC]/70">
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-[#C084FC]/85 shadow-[0_0_16px_rgba(192,132,252,0.75)]"
-              />
+            <div className="flex min-w-[min(100%,20.5rem)] flex-col items-center gap-2 rounded-2xl px-8 py-6 transition-transform duration-150 ease-out group-focus-visible:ring-2 group-focus-visible:ring-[#C084FC]/70 motion-safe:group-active:scale-[0.97]">
               <span className="font-display animate-curtain-pulse text-base font-medium tracking-[0.06em] text-[#F4F0FA] sm:text-lg">
                 {prompt}
               </span>
-              <span className="font-mono-meta text-xs tracking-wide text-[#83779B]">
-                {hint}
-              </span>
+              {hint ? (
+                <span className="font-mono-meta text-xs tracking-wide text-[#9B8FB6]">
+                  {hint}
+                </span>
+              ) : null}
             </div>
           </button>
         </motion.div>

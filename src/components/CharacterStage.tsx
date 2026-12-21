@@ -3,7 +3,6 @@ import {
   animate,
   motion,
   useMotionValue,
-  useReducedMotion,
   useSpring,
   useTransform,
   type MotionValue,
@@ -36,7 +35,7 @@ export function CharacterStage({
   enableParallax,
   onInteract,
 }: CharacterStageProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const isDesktopLayout = useMediaQuery("(min-width: 768px)");
   const isHoveredRef = useRef(false);
   const isFocusedRef = useRef(false);
@@ -65,28 +64,44 @@ export function CharacterStage({
   const rimPulse = useMotionValue(0);
 
   useEffect(() => {
-    if (nudgeCount <= 0 || prefersReducedMotion) return;
+    if (prefersReducedMotion) {
+      nudgeY.set(0);
+      nudgeRotate.set(0);
+      rimPulse.set(0);
+      return;
+    }
+    if (nudgeCount <= 0) return;
 
     const tiltDir = nudgeCount % 2 === 0 ? -1.8 : 2.2;
-    // Two-keyframe physical spring impulse with initial velocity (Motion v12 requires <=2 keyframes for springs)
-    nudgeY.set(nudgeY.get() - 2);
+    // Interruptible two-keyframe spring impulse from current live position (Motion v12 requires <=2 keyframes for springs)
+    const currentY = nudgeY.get();
+    if (Math.abs(currentY) < 0.25) {
+      nudgeY.set(-0.5);
+    }
     const stopY = animate(nudgeY, 0, {
       type: "spring",
       stiffness: 240,
-      damping: 14,
+      damping: 15,
       mass: 0.75,
-      velocity: -210,
+      velocity: currentY < -8 ? -95 : -195,
     });
-    nudgeRotate.set(nudgeRotate.get() + tiltDir * 0.55);
+
+    const currentRot = nudgeRotate.get();
+    if (Math.abs(currentRot) < 0.15) {
+      nudgeRotate.set(tiltDir * 0.2);
+    }
     const stopRotate = animate(nudgeRotate, 0, {
       type: "spring",
       stiffness: 220,
-      damping: 14,
+      damping: 15,
       mass: 0.75,
-      velocity: tiltDir * 14,
+      velocity: tiltDir * 13,
     });
-    const stopRim = animate(rimPulse, [0, 0.45, 0], {
-      duration: 0.52,
+
+    // Pulse continuously from current opacity (never snap back to 0 on rapid clicks)
+    const stopRim = animate(rimPulse, [rimPulse.get(), 0.44, 0], {
+      duration: 0.48,
+      times: [0, 0.26, 1],
       ease: [0.23, 1, 0.32, 1],
     });
 
@@ -124,26 +139,9 @@ export function CharacterStage({
           scale: 1,
         };
 
-  const revealInitial = prefersReducedMotion
-    ? undefined
-    : {
-        clipPath: isDesktopLayout
-          ? "inset(-16% -16% 18% -16%)"
-          : "inset(-16% -16% 24% -16%)",
-      };
-
-  const revealAnimate = prefersReducedMotion
-    ? undefined
-    : !entered
-      ? revealInitial
-      : {
-          clipPath: "inset(-16% -16% -16% -16%)",
-          transitionEnd: { clipPath: "none" },
-        };
-
   return (
     <motion.div
-      className="relative z-10 -mb-6 flex w-[148px] shrink-0 select-none justify-center sm:w-[178px] md:z-10 md:mr-1 md:mb-0 md:w-[266px] md:self-end lg:mr-2 lg:w-[298px]"
+      className="relative z-10 -mb-2 flex w-[152px] shrink-0 select-none justify-center sm:-mb-3 sm:w-[180px] md:z-10 md:mr-3 md:mb-0 md:w-[256px] md:self-end lg:mr-4 lg:w-[296px]"
       initial={entranceInitial}
       animate={entranceAnimate}
       transition={
@@ -180,29 +178,29 @@ export function CharacterStage({
               : undefined
           }
         >
-          {/* Base amethyst rim backlight behind silhouette (compositor-only opacity & scale) */}
+          {/* Base amethyst rim backlight behind silhouette (compositor-only opacity & scale, no heavy Gaussian blur filter) */}
           <motion.div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-x-6 -inset-y-4 -z-10 rounded-full blur-2xl"
+            className="pointer-events-none absolute -inset-x-10 -inset-y-8 -z-10 rounded-full"
             animate={{
-              opacity: engaged ? 0.96 : 0.6,
-              scale: engaged && !prefersReducedMotion ? 1.05 : 1,
+              opacity: engaged ? 0.92 : 0.56,
+              scale: engaged && !prefersReducedMotion ? 1.04 : 1,
             }}
-            transition={{ duration: 0.28, ease: "easeOut" }}
+            transition={{ duration: 0.24, ease: "easeOut" }}
             style={{
               background:
-                "radial-gradient(ellipse 62% 66% at 54% 46%, rgba(139, 92, 246, 0.36) 0%, rgba(192, 132, 252, 0.15) 46%, transparent 74%)",
+                "radial-gradient(ellipse 56% 62% at 54% 46%, rgba(139, 92, 246, 0.28) 0%, rgba(192, 132, 252, 0.1) 42%, transparent 72%)",
             }}
           />
 
           {/* Transient amethyst pulse burst on tap / mood switch */}
           <motion.div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-x-4 -inset-y-2 -z-10 rounded-full blur-xl"
+            className="pointer-events-none absolute -inset-x-8 -inset-y-6 -z-10 rounded-full"
             style={{
-              opacity: rimPulse,
+              opacity: prefersReducedMotion ? 0 : rimPulse,
               background:
-                "radial-gradient(circle at 55% 42%, rgba(192, 132, 252, 0.55) 0%, rgba(139, 92, 246, 0.2) 45%, transparent 72%)",
+                "radial-gradient(circle at 55% 42%, rgba(192, 132, 252, 0.42) 0%, rgba(139, 92, 246, 0.14) 44%, transparent 70%)",
             }}
           />
 
@@ -234,24 +232,25 @@ export function CharacterStage({
               aria-label="Взаимодействовать с персонажем и сменить настроение"
               className="group relative block w-full cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
             >
-              {/* Compositor-only gentle idle breath; clipPath reveal lives inside rim wrapper & clears to none so glows never clip */}
+              {/* Compositor-only gentle idle breath; one-shot CSS clipPath reveal reverts cleanly to none after entrance */}
               <div className={entered ? "animate-character-breathe" : undefined}>
                 <div className="character-rim-shadow">
-                  <motion.div
-                    initial={revealInitial}
-                    animate={revealAnimate}
-                    transition={{ duration: 0.48, ease: [0.23, 1, 0.32, 1], delay: 0.11 }}
+                  <div
+                    className={`aspect-[567/891] w-full ${
+                      entered ? "character-reveal-enter" : "character-reveal-hidden"
+                    }`}
                   >
                     <img
                       src={imageSrc}
                       alt={alt}
                       width={567}
                       height={891}
+                      fetchPriority="high"
                       draggable={false}
                       decoding="async"
-                      className="character-mask-fade block h-auto w-full object-contain"
+                      className="character-mask-fade block h-full w-full object-contain"
                     />
-                  </motion.div>
+                  </div>
                 </div>
               </div>
             </button>

@@ -17,7 +17,8 @@ Static personal bio site (`guns.lol`-inspired obsidian/amethyst aesthetic) built
 - Never use `useState` inside `pointermove`/`mousemove` handlers; use `useMotionValue` + `useSpring` gated to `(hover: hover) and (pointer: fine)`.
 - Never use 3+ keyframe arrays with `type: "spring"` in `framer-motion` v12; use two-keyframe velocity impulses.
 - Never hardcode root-absolute `/assets/...` paths; keep `base: './'`, ES imports from `src/assets/`, and `resolvePublicAsset()` for `public/` files.
-- Never run `git push` or add trackers, backend services, or fake view/online counters.
+- Never add trackers, backend services, or fake view/online counters.
+- Never force-push; normal `git push` to `origin main` is pre-approved after `typecheck`, `test`, and `build` pass.
 
 ## Context
 `ROADMAP.md` = status and plan; read it once before substantive work. Knowledge base:

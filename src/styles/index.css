@@ -8,10 +8,74 @@
   --border-subtle: rgba(192, 132, 252, 0.16);
   --border-hover: rgba(192, 132, 252, 0.34);
   --text-primary: #f4f0fa;
-  --text-secondary: #a59bb8;
-  --text-muted: #706587;
+  --text-secondary: #b2a7c8;
+  --text-muted: #9b8fb6;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+/* Metric-matched cross-platform local fallbacks prevent font-swap layout shifts on slow networks */
+@font-face {
+  font-family: "Manrope Fallback";
+  src:
+    local("Arial"),
+    local("Helvetica Neue"),
+    local("Helvetica"),
+    local("Roboto"),
+    local("Liberation Sans"),
+    local("DejaVu Sans");
+  font-weight: 400 600;
+  size-adjust: 101.1%;
+  ascent-override: 106%;
+  descent-override: 28.3%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Unbounded Fallback";
+  src:
+    local("Arial"),
+    local("Helvetica Neue"),
+    local("Helvetica"),
+    local("Roboto"),
+    local("Liberation Sans"),
+    local("DejaVu Sans");
+  font-weight: 400 500;
+  size-adjust: 137.6%;
+  ascent-override: 72.7%;
+  descent-override: 16.2%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Unbounded Fallback";
+  src:
+    local("Arial Bold"),
+    local("Helvetica Neue Bold"),
+    local("Roboto Bold"),
+    local("Liberation Sans Bold"),
+    local("DejaVu Sans Bold"),
+    local("Arial");
+  font-weight: 600;
+  size-adjust: 131.8%;
+  ascent-override: 75.8%;
+  descent-override: 16.9%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src:
+    local("Courier New"),
+    local("SF Mono"),
+    local("Roboto Mono"),
+    local("Liberation Mono"),
+    local("DejaVu Sans Mono");
+  font-weight: 400;
+  size-adjust: 100%;
+  ascent-override: 100%;
+  descent-override: 33.3%;
+  line-gap-override: 0%;
 }
 
 @layer base {
@@ -28,7 +92,7 @@
     margin: 0;
     min-height: 100dvh;
     background-color: var(--bg-obsidian);
-    font-family: "Manrope", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: "Manrope", "Manrope Fallback", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     overflow-x: hidden;
   }
 
@@ -52,42 +116,40 @@
 }
 
 .font-display {
-  font-family: "Unbounded", "Manrope", system-ui, sans-serif;
+  font-family: "Unbounded", "Unbounded Fallback", system-ui, sans-serif;
 }
 
 .font-mono-meta {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-family: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, SFMono-Regular, monospace;
 }
 
 /* Atmospheric obsidian glass card */
 .bio-glass-surface {
   background: linear-gradient(
     165deg,
-    rgba(16, 10, 29, 0.84) 0%,
-    rgba(12, 7, 22, 0.78) 55%,
-    rgba(8, 5, 16, 0.88) 100%
+    rgba(16, 10, 29, 0.86) 0%,
+    rgba(12, 7, 22, 0.82) 55%,
+    rgba(8, 5, 16, 0.9) 100%
   );
   border: 1px solid var(--border-subtle);
   box-shadow:
-    0 24px 64px -20px rgba(0, 0, 0, 0.82),
-    0 0 0 1px rgba(139, 92, 246, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(22px) saturate(130%);
-  -webkit-backdrop-filter: blur(22px) saturate(130%);
+    0 24px 64px -20px rgba(0, 0, 0, 0.84),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(16px) saturate(120%);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
 }
 
 /* Tactile press feedback on every input device (touch + pointer) */
 .interactive-row {
   background: rgba(18, 12, 32, 0.62);
-  border: 1px solid rgba(192, 132, 252, 0.13);
+  border: 1px solid rgba(192, 132, 252, 0.14);
   transition:
-    transform 140ms var(--ease-out),
-    border-color 180ms ease,
-    background-color 180ms ease;
+    transform 150ms var(--ease-out),
+    border-color 150ms ease-out,
+    background-color 150ms ease-out;
 }
 
 .interactive-row:active {
-  transform: scale(0.98);
   background: rgba(139, 92, 246, 0.14);
 }
 
@@ -95,26 +157,41 @@
   background: rgba(18, 12, 32, 0.72);
   border: 1px solid rgba(192, 132, 252, 0.16);
   transition:
-    transform 130ms var(--ease-out),
-    border-color 180ms ease,
-    background-color 180ms ease,
-    color 180ms ease;
+    transform 150ms var(--ease-out),
+    border-color 150ms ease-out,
+    background-color 150ms ease-out,
+    color 150ms ease-out;
 }
 
 .interactive-pill:active {
-  transform: scale(0.96);
+  background: rgba(139, 92, 246, 0.18);
 }
 
-/* Gate hover affordances strictly to fine-pointer devices (prevents sticky hover on touch) */
+@media (prefers-reduced-motion: no-preference) {
+  .interactive-row:active {
+    transform: scale(0.98);
+  }
+
+  .interactive-pill:active {
+    transform: scale(0.97);
+  }
+}
+
+/* Gate hover affordances and compact desktop control sizes strictly to fine-pointer devices */
 @media (hover: hover) and (pointer: fine) {
+  .touch-pill-btn {
+    min-height: 2.5rem;
+    padding-inline: 0.875rem;
+  }
+
+  .touch-icon-btn {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
   .interactive-row:hover {
     border-color: var(--border-hover);
     background: rgba(29, 19, 51, 0.78);
-    transform: translateY(-1px);
-  }
-
-  .interactive-row:hover:active {
-    transform: scale(0.985);
   }
 
   .interactive-pill:hover {
@@ -125,7 +202,16 @@
 
   .avatar-trigger:hover .avatar-ring {
     border-color: rgba(192, 132, 252, 0.56);
-    box-shadow: 0 0 28px -6px rgba(139, 92, 246, 0.48);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .interactive-row:hover {
+    transform: translateY(-1px);
+  }
+
+  .interactive-row:hover:active {
+    transform: scale(0.985);
   }
 }
 
@@ -137,18 +223,18 @@
 
 /* Static silhouette rim shadow applied OUTSIDE character-mask-fade to avoid border-box clip */
 .character-rim-shadow {
-  filter: drop-shadow(0 0 18px rgba(139, 92, 246, 0.28))
-    drop-shadow(0 8px 18px rgba(5, 3, 10, 0.68));
+  filter: drop-shadow(0 0 14px rgba(139, 92, 246, 0.24))
+    drop-shadow(0 8px 16px rgba(5, 3, 10, 0.72));
 }
 
 /* Soft bottom dissolution so character blends into the obsidian stage */
 .character-mask-fade {
-  mask-image: linear-gradient(to bottom, #000 0%, #000 76%, rgba(0, 0, 0, 0.55) 89%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 72%, rgba(0, 0, 0, 0.5) 87%, transparent 100%);
   -webkit-mask-image: linear-gradient(
     to bottom,
     #000 0%,
-    #000 76%,
-    rgba(0, 0, 0, 0.55) 89%,
+    #000 72%,
+    rgba(0, 0, 0, 0.5) 87%,
     transparent 100%
   );
 }
@@ -158,7 +244,34 @@
   filter: contrast(1.08) brightness(0.84);
 }
 
-/* Compositor-only ambient animations */
+/* Compositor-only ambient & one-shot entrance animations */
+@keyframes character-reveal {
+  from {
+    clip-path: inset(-16% -16% var(--reveal-bottom, 24%) -16%);
+  }
+  to {
+    clip-path: inset(-16% -16% -16% -16%);
+  }
+}
+
+.character-reveal-hidden {
+  --reveal-bottom: 24%;
+  clip-path: inset(-16% -16% var(--reveal-bottom) -16%);
+}
+
+/* Single animation-name + fill-mode backwards only: reverts permanently to clip-path: none and never replays on resize */
+.character-reveal-enter {
+  --reveal-bottom: 24%;
+  animation: character-reveal 480ms var(--ease-out) 110ms backwards;
+}
+
+@media (min-width: 768px) {
+  .character-reveal-hidden,
+  .character-reveal-enter {
+    --reveal-bottom: 18%;
+  }
+}
+
 @keyframes character-breathe {
   0%,
   100% {
@@ -189,6 +302,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .character-reveal-hidden,
+  .character-reveal-enter {
+    clip-path: none;
+    animation: none;
+  }
+
   .animate-character-breathe,
   .animate-curtain-pulse {
     animation: none;

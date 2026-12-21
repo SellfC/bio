@@ -40,7 +40,7 @@ python scripts/process_character.py
 git init -b main
 git add .
 git commit -m "feat: initial bio site"
-git remote add origin https://github.com/<ВАШ_НИК>/mybio_site.git
+git remote add origin https://github.com/SellfC/bio.git
 git push -u origin main
 ```
 

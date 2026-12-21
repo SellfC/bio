@@ -36,10 +36,11 @@ export function useAmbientAudio(config: AudioTrackConfig): AmbientAudioState {
   }, [config.defaultVolume]);
 
   useEffect(() => {
+    setIsPlaying(false);
+    setIsMuted(false);
+
     if (!hasAudio || typeof Audio === "undefined") {
       audioRef.current = null;
-      setIsPlaying(false);
-      setIsMuted(false);
       return;
     }
 
