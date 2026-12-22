@@ -170,7 +170,7 @@ function PerchedCompanion({
       >
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-x-2 -inset-y-1 -z-10 rounded-full bg-[radial-gradient(ellipse_62%_46%_at_50%_76%,rgba(5,3,10,0.72)_0%,rgba(192,132,252,0.22)_48%,transparent_78%)]"
+          className="pointer-events-none absolute -inset-x-3 -inset-y-1.5 -z-10 rounded-full bg-[radial-gradient(ellipse_64%_50%_at_50%_76%,rgba(5,3,10,0.74)_0%,rgba(192,132,252,0.3)_48%,rgba(251,191,36,0.08)_64%,transparent_80%)]"
         />
         <div className={entered && !rigActive ? "animate-companion-bob" : undefined}>
           {useAnimatedRig ? (
@@ -449,46 +449,66 @@ export function BioCard({
         <span aria-hidden="true" className="glass-top-specular" />
         {/* Subtle radial-faded Witch Hat Atelier Olruggio glass etching (deferred until entered so LCP stays uncluttered) */}
         {entered && profile.cardBackdropArt ? (
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 z-0 overflow-hidden ${
-              (profile.cardBackdropTone ?? "ink") === "ink"
-                ? "opacity-[0.075] mix-blend-screen"
-                : "opacity-[0.07] mix-blend-screen"
-            }`}
-            style={{
-              maskImage:
-                "radial-gradient(ellipse 74% 72% at 86% 26%, #000 0%, rgba(0,0,0,0.46) 46%, transparent 78%)",
-              WebkitMaskImage:
-                "radial-gradient(ellipse 74% 72% at 86% 26%, #000 0%, rgba(0,0,0,0.46) 46%, transparent 78%)",
-            }}
-          >
-            {(profile.cardBackdropTone ?? "ink") === "ink" ? (
+          profile.cardBackdropArt === curatedArt.olruggioSittingManga &&
+          (profile.cardBackdropTone ?? "ink") === "ink" ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+            >
               <img
-                src={profile.cardBackdropArt}
+                src={curatedArt.olruggioEtching}
                 alt=""
-                width={340}
-                height={340}
+                width={560}
+                height={545}
                 loading="lazy"
                 fetchPriority="low"
                 decoding="async"
                 draggable={false}
-                className="absolute -top-2 -right-16 h-[300px] w-[300px] object-contain grayscale invert contrast-125 sm:-right-20 sm:h-[340px] sm:w-[340px]"
+                className="h-full w-full scale-[1.06] object-cover object-[56%_22%] opacity-[0.16]"
               />
-            ) : (
-              <img
-                src={profile.cardBackdropArt}
-                alt=""
-                width={340}
-                height={340}
-                loading="lazy"
-                fetchPriority="low"
-                decoding="async"
-                draggable={false}
-                className="h-full w-full object-cover object-top"
-              />
-            )}
-          </div>
+            </div>
+          ) : (
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 z-0 overflow-hidden ${
+                (profile.cardBackdropTone ?? "ink") === "ink"
+                  ? "opacity-[0.075] mix-blend-screen"
+                  : "opacity-[0.07] mix-blend-screen"
+              }`}
+              style={{
+                maskImage:
+                  "radial-gradient(ellipse 74% 72% at 86% 26%, #000 0%, rgba(0,0,0,0.46) 46%, transparent 78%)",
+                WebkitMaskImage:
+                  "radial-gradient(ellipse 74% 72% at 86% 26%, #000 0%, rgba(0,0,0,0.46) 46%, transparent 78%)",
+              }}
+            >
+              {(profile.cardBackdropTone ?? "ink") === "ink" ? (
+                <img
+                  src={profile.cardBackdropArt}
+                  alt=""
+                  width={340}
+                  height={340}
+                  loading="lazy"
+                  fetchPriority="low"
+                  decoding="async"
+                  draggable={false}
+                  className="absolute -top-2 -right-16 h-[300px] w-[300px] object-contain grayscale invert contrast-125 sm:-right-20 sm:h-[340px] sm:w-[340px]"
+                />
+              ) : (
+                <img
+                  src={profile.cardBackdropArt}
+                  alt=""
+                  width={340}
+                  height={340}
+                  loading="lazy"
+                  fetchPriority="low"
+                  decoding="async"
+                  draggable={false}
+                  className="h-full w-full object-cover object-top"
+                />
+              )}
+            </div>
+          )
         ) : null}
 
         {/* Fine-pointer cursor spotlight OR touch-native autonomous breathing light + glass shimmer */}

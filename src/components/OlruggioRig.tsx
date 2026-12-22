@@ -23,6 +23,7 @@ import {
   type RigBoneTransform,
   type RigDebugTuning,
 } from "../lib/rigEngine";
+import { notifyFrameActivity, subscribeFrameClock } from "../lib/frameClock";
 
 export interface OlruggioRigProps {
   fallbackSrc: string;
@@ -43,8 +44,8 @@ export interface OlruggioRigProps {
 
 const GRID_COLS = 24;
 const GRID_ROWS = 36;
-const MIN_ACTIVE_FRAME_MS = 15.5;
-const MIN_IDLE_FRAME_MS = 32.0;
+const TEXEL_SIZE_X = 1 / 563;
+const TEXEL_SIZE_Y = 1 / 889;
 
 const BONE_ORDER = [
   "00_legs",
@@ -71,6 +72,7 @@ uniform float u_engage;
 uniform float u_physics;
 
 varying vec2 v_uv;
+varying float v_posY;
 varying vec3 v_weightsA;
 varying vec3 v_weightsB;
 
@@ -151,6 +153,7 @@ void main() {
   vec2 delta = softClamp2(pos - a_uv, vec2(0.036, 0.024));
   vec2 borderGuard = smoothstep(0.0, 0.022, a_uv) * smoothstep(0.0, 0.022, 1.0 - a_uv);
   vec2 finalUv = a_uv + delta * (borderGuard.x * borderGuard.y);
+  v_posY = finalUv.y;
 
   vec2 clip = vec2(finalUv.x * 2.0 - 1.0, 1.0 - finalUv.y * 2.0);
   gl_Position = vec4(clip, 0.0, 1.0);
@@ -164,8 +167,11 @@ uniform sampler2D u_sprite;
 uniform sampler2D u_blinkTex;
 uniform float u_blink;
 uniform float u_debugWeights;
+uniform vec2 u_texelSize;
+uniform float u_rimStrength;
 
 varying vec2 v_uv;
+varying float v_posY;
 varying vec3 v_weightsA;
 varying vec3 v_weightsB;
 
@@ -175,6 +181,19 @@ void main() {
   float b = clamp(u_blink, 0.0, 1.0);
   // Premultiplied Porter-Duff composite in exact deformed UV space
   vec4 col = blink * b + base * (1.0 - blink.a * b);
+
+  // Free in-shader amethyst moonlight silhouette rim (zero live CSS drop-shadow passes)
+  vec2 rimStep = u_texelSize * 2.4;
+  float nA = max(
+    max(texture2D(u_sprite, clamp(v_uv + vec2(rimStep.x, 0.0), 0.0, 1.0)).a,
+        texture2D(u_sprite, clamp(v_uv - vec2(rimStep.x, 0.0), 0.0, 1.0)).a),
+    max(texture2D(u_sprite, clamp(v_uv + vec2(0.0, rimStep.y), 0.0, 1.0)).a,
+        texture2D(u_sprite, clamp(v_uv - vec2(0.0, rimStep.y), 0.0, 1.0)).a)
+  );
+  float rimMask = clamp(nA - col.a, 0.0, 1.0) * u_rimStrength;
+  vec3 rimColor = vec3(0.72, 0.48, 0.99);
+  col.rgb += rimColor * rimMask;
+  col.a = clamp(col.a + rimMask, 0.0, 1.0);
 
   if (u_debugWeights > 0.5 && col.a > 0.05) {
     float wLegs = max(0.0, 1.0 - (v_weightsA.x + v_weightsA.y + v_weightsB.x + v_weightsB.y + v_weightsB.z));
@@ -188,6 +207,10 @@ void main() {
       v_weightsB.z * vec3(0.67, 0.39, 1.0);
     col.rgb = mix(col.rgb, tint * col.a, 0.48);
   }
+
+  // Exact bottom dissolution in GLSL (replaces live CSS mask-image offscreen compositor pass)
+  float bottomFade = 1.0 - smoothstep(0.72, 1.0, v_posY);
+  col *= bottomFade;
 
   gl_FragColor = col;
 }
@@ -425,6 +448,7 @@ export function OlruggioRig({
       gustRef.current = Math.min(1.25, gustRef.current * 0.45 + 0.95);
       pendingGustImpulseRef.current += 1;
       blinkTriggerRef.current?.();
+      notifyFrameActivity(950);
     }
     prevNudgeRef.current = nudgeCount;
   }, [entered, nudgeCount, prefersReducedMotion]);
@@ -433,6 +457,9 @@ export function OlruggioRig({
     if (!entered || prefersReducedMotion) {
       prevEngagedRef.current = isEngaged;
       return;
+    }
+    if (isEngaged !== prevEngagedRef.current) {
+      notifyFrameActivity(950);
     }
     if (isEngaged && !prevEngagedRef.current) {
       gustRef.current = Math.min(1.0, gustRef.current + 0.42);
@@ -526,6 +553,8 @@ export function OlruggioRig({
     const uBlinkTexLoc = ctx.getUniformLocation(program, "u_blinkTex");
     const uBlinkLoc = ctx.getUniformLocation(program, "u_blink");
     const uDebugWeightsLoc = ctx.getUniformLocation(program, "u_debugWeights");
+    const uTexelSizeLoc = ctx.getUniformLocation(program, "u_texelSize");
+    const uRimStrengthLoc = ctx.getUniformLocation(program, "u_rimStrength");
 
     const indices = buildGridIndices(GRID_COLS, GRID_ROWS);
     const vertexBuffer = ctx.createBuffer();
@@ -578,13 +607,12 @@ export function OlruggioRig({
     blinkTriggerRef.current = () => blinkCtrl.triggerBlink();
 
     let disposed = false;
-    let rafId = 0;
+    let unsubscribeClock: (() => void) | null = null;
     let isRunning = false;
     let isVisible = isNearViewportOnMount(container);
     let assetsLoaded = false;
     let contextLost = false;
     let simTime = 0;
-    let lastDrawTime = 0;
     let lastPtrActivityMs = 0;
     let prevTargetPtrX = 0;
     let prevTargetPtrY = 0;
@@ -801,6 +829,8 @@ export function OlruggioRig({
       ctx.uniform1i(uBlinkTexLoc, 1);
       ctx.uniform1f(uBlinkLoc, blinkOpacity);
       ctx.uniform1f(uDebugWeightsLoc, showWeightsRef.current ? 1.0 : 0.0);
+      ctx.uniform2f(uTexelSizeLoc, TEXEL_SIZE_X, TEXEL_SIZE_Y);
+      ctx.uniform1f(uRimStrengthLoc, 0.42 + smoothEngage * 0.28 + effectiveGust * 0.22);
 
       ctx.activeTexture(ctx.TEXTURE0);
       ctx.bindTexture(ctx.TEXTURE_2D, spriteTexture);
@@ -820,18 +850,29 @@ export function OlruggioRig({
     };
 
     const stopLoop = () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
+      if (unsubscribeClock) {
+        unsubscribeClock();
+        unsubscribeClock = null;
       }
       isRunning = false;
-      lastDrawTime = 0;
       if (!contextLost && assetsLoaded) {
         container.dataset.rigLoop = "paused";
       }
     };
 
-    const tick = (now: number) => {
+    const isHighRateNeeded = () => {
+      const now = performance.now();
+      return (
+        simTime < 1.2 ||
+        effectiveGust > 0.02 ||
+        gustRef.current > 0.01 ||
+        pendingGustImpulseRef.current > 0 ||
+        blinkOpacity > 0.01 ||
+        now - lastPtrActivityMs < 950
+      );
+    };
+
+    const tick = (now: number, dt: number) => {
       if (disposed || contextLost || !isVisible || document.hidden || !enteredRef.current) {
         stopLoop();
         return;
@@ -846,33 +887,12 @@ export function OlruggioRig({
         prevTargetPtrX = curTargetPtrX;
         prevTargetPtrY = curTargetPtrY;
         lastPtrActivityMs = now;
+        notifyFrameActivity(950);
       }
 
-      const isActive =
-        simTime < 1.2 ||
-        engagedRef.current ||
-        effectiveGust > 0.02 ||
-        gustRef.current > 0.01 ||
-        pendingGustImpulseRef.current > 0 ||
-        blinkOpacity > 0.01 ||
-        now - lastPtrActivityMs < 1200;
-      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
-
-      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
-        rafId = window.requestAnimationFrame(tick);
-        return;
-      }
-
-      const dt =
-        lastDrawTime === 0
-          ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
-      lastDrawTime = now;
       simTime += dt;
-
       evaluatePose(dt);
       drawFrame();
-      rafId = window.requestAnimationFrame(tick);
     };
 
     const startLoop = () => {
@@ -888,9 +908,11 @@ export function OlruggioRig({
         return;
       }
       isRunning = true;
-      lastDrawTime = 0;
       container.dataset.rigLoop = "running";
-      rafId = window.requestAnimationFrame(tick);
+      unsubscribeClock = subscribeFrameClock({
+        isActive: isHighRateNeeded,
+        onTick: tick,
+      });
     };
 
     syncLoopRef.current = () => {
@@ -1080,7 +1102,7 @@ export function OlruggioRig({
         fetchPriority="high"
         draggable={false}
         decoding="async"
-        className={`block h-full w-full object-contain ${
+        className={`character-mask-fade block h-full w-full object-contain ${
           showRig ? "opacity-0" : "opacity-100"
         }`}
       />

@@ -31,6 +31,7 @@ import {
   type RigBoneTransform,
   type RigDebugTuning,
 } from "../lib/rigEngine";
+import { notifyFrameActivity, subscribeFrameClock } from "../lib/frameClock";
 
 export interface ScrollFollowerBrushbuddyProps {
   companion: ScrollCompanionConfig;
@@ -48,8 +49,6 @@ const BLEED_PCT = 14;
 const CANVAS_PCT = 100 + BLEED_PCT * 2;
 const INSET_PAD = BLEED_PCT / CANVAS_PCT;
 const SEAM_SPRING = { stiffness: 62, damping: 22, mass: 1.05 };
-const MIN_ACTIVE_FRAME_MS = 15.5;
-const MIN_IDLE_FRAME_MS = 32.0;
 
 /**
  * Scroll-driven side-view Brushbuddy crawling left <-> right directly along the Hero/Projects divider seam.
@@ -241,13 +240,12 @@ export function ScrollFollowerBrushbuddy({
     ];
 
     let disposed = false;
-    let rafId = 0;
+    let unsubscribeClock: (() => void) | null = null;
     let isRunning = false;
     let isVisible = isNearViewportOnMount(container);
     let assetsLoaded = false;
     let simTime = 0;
     let stridePhase = 0;
-    let lastDrawTime = 0;
     let lastSparkTime = 0;
     let prevX = crawlerXRef.current.get();
     let smoothSpeed = 0;
@@ -422,54 +420,49 @@ export function ScrollFollowerBrushbuddy({
     };
 
     const stopLoop = () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
+      if (unsubscribeClock) {
+        unsubscribeClock();
+        unsubscribeClock = null;
       }
       isRunning = false;
-      lastDrawTime = 0;
       container.dataset.rigLoop = "paused";
     };
 
-    const tick = (now: number) => {
-      if (!shouldRun()) {
-        stopLoop();
-        return;
-      }
-
+    const isHighRateNeeded = () => {
       const xMoving = Math.abs(crawlerXRef.current.get() - prevX) > 0.05;
-      const isActive =
+      return (
         simTime < 1.2 ||
         xMoving ||
         smoothSpeed > 1 ||
         smoothCrawlBlend > 0.02 ||
         pendingTapImpulseRef.current > 0 ||
-        extraOverlays[0].opacity > 0.01;
-      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
+        extraOverlays[0].opacity > 0.01
+      );
+    };
 
-      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
-        rafId = window.requestAnimationFrame(tick);
+    const tick = (now: number, dt: number) => {
+      if (!shouldRun()) {
+        stopLoop();
         return;
       }
 
-      const dt =
-        lastDrawTime === 0
-          ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
-      lastDrawTime = now;
-      simTime += dt;
+      if (Math.abs(crawlerXRef.current.get() - prevX) > 0.05) {
+        notifyFrameActivity(750);
+      }
 
+      simTime += dt;
       evaluatePose(dt, now);
       drawFrame();
-      rafId = window.requestAnimationFrame(tick);
     };
 
     const startLoop = () => {
       if (isRunning || !shouldRun()) return;
       isRunning = true;
-      lastDrawTime = 0;
       container.dataset.rigLoop = "running";
-      rafId = window.requestAnimationFrame(tick);
+      unsubscribeClock = subscribeFrameClock({
+        isActive: isHighRateNeeded,
+        onTick: tick,
+      });
     };
 
     syncLoopRef.current = () => {
@@ -574,6 +567,7 @@ export function ScrollFollowerBrushbuddy({
     if (!prefersReducedMotion) {
       stopHop();
       pendingTapImpulseRef.current += 1.0;
+      notifyFrameActivity(950);
       const curY = hopY.get();
       if (Math.abs(curY) < 0.25) hopY.set(-0.6);
       const yAnim = animate(hopY, 0, {

@@ -11,6 +11,8 @@ interface ArcaneSigilBackdropProps {
   entered: boolean;
   heroActive?: boolean;
   projectsArcActive?: boolean;
+  /** When true (default outside reduced-motion), rotating rings are drawn in MagicAtmosphereCanvas with zero animated SVGs. */
+  canvasDriven?: boolean;
 }
 
 const SPRING_SIGIL = { stiffness: 90, damping: 24, mass: 0.9 };
@@ -20,8 +22,9 @@ const COMPASS_AXES = [0, 45, 90, 135];
 const INNER_DOTS = Array.from({ length: 12 }, (_, i) => i * 30);
 
 /**
- * Ultra-restrained Witch Hat Atelier astrolabe / magic circle backdrop.
- * Counter-rotating CSS compositor rings + subtle cursor/scroll parallax (never scales WebGL ancestors).
+ * Witch Hat Atelier astrolabe anchor / reduced-motion static SVG fallback.
+ * During normal motion, MagicAtmosphereCanvas renders pre-baked rotating ring bitmaps on the
+ * shared phase-locked frame clock (saving ~30% real Intel UHD GPU vs 60Hz spinning DOM SVGs).
  */
 export function ArcaneSigilBackdrop({
   pointerX,
@@ -30,26 +33,39 @@ export function ArcaneSigilBackdrop({
   scrollY,
   scrollOpacity,
   projectsArcOpacity,
-  entered,
-  heroActive,
-  projectsArcActive,
+  canvasDriven,
 }: ArcaneSigilBackdropProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const isHeroActive = heroActive ?? entered;
-  const isProjectsArcActive = projectsArcActive ?? entered;
+  const useCanvas = canvasDriven ?? !prefersReducedMotion;
 
   const rawX = useTransform(pointerX, [-1, 1], [-10, 10]);
   const rawY = useTransform(pointerY, [-1, 1], [-8, 8]);
   const parallaxX = useSpring(rawX, SPRING_SIGIL);
   const parallaxY = useSpring(rawY, SPRING_SIGIL);
 
+  if (useCanvas) {
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="arcane-sigil-backdrop"
+        data-sigil-renderer="canvas"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      >
+        <div
+          data-testid="mobile-projects-sigil-arc"
+          className="pointer-events-none absolute inset-0 xl:hidden"
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       aria-hidden="true"
       data-testid="arcane-sigil-backdrop"
+      data-sigil-renderer="svg-static"
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
     >
-      {/* Hero astrolabe & desktop peripheral arc fade softly as Hero scrolls away */}
       <motion.div
         className="pointer-events-none absolute inset-0"
         style={
@@ -58,19 +74,12 @@ export function ArcaneSigilBackdrop({
             : { y: scrollY, opacity: scrollOpacity }
         }
       >
-        {/* Primary astrolabe framed behind Olruggio's upper half on mobile and left-center Hero on desktop */}
         <motion.div
           style={enablePointerFx ? { x: parallaxX, y: parallaxY } : undefined}
           className="absolute top-[24%] left-1/2 -translate-x-1/2 -translate-y-1/2 sm:top-[28%] md:top-[46%] md:left-[36%] lg:left-[34%] xl:left-[33%]"
         >
           <div className="relative h-[340px] w-[340px] opacity-100 min-[400px]:h-[380px] min-[400px]:w-[380px] sm:h-[420px] sm:w-[420px] md:h-[580px] md:w-[580px] md:opacity-[0.82] lg:h-[700px] lg:w-[700px] xl:h-[780px] xl:w-[780px]">
-            {/* Outer concentric hairlines rotating slowly clockwise on its own compositor layer */}
-            <svg
-              viewBox="0 0 640 640"
-              fill="none"
-              className="sigil-spin-cw absolute inset-0 h-full w-full"
-              style={isHeroActive ? undefined : { animationPlayState: "paused" }}
-            >
+            <svg viewBox="0 0 640 640" fill="none" className="absolute inset-0 h-full w-full">
               <circle cx="320" cy="320" r="298" stroke="rgba(192,132,252,0.14)" strokeWidth="0.95" />
               <circle
                 cx="320"
@@ -98,13 +107,7 @@ export function ArcaneSigilBackdrop({
               })}
             </svg>
 
-            {/* Inner counter-rotating compass axes & glyph geometry on its own compositor layer */}
-            <svg
-              viewBox="0 0 640 640"
-              fill="none"
-              className="sigil-spin-ccw absolute inset-0 h-full w-full"
-              style={isHeroActive ? undefined : { animationPlayState: "paused" }}
-            >
+            <svg viewBox="0 0 640 640" fill="none" className="absolute inset-0 h-full w-full">
               <circle cx="320" cy="320" r="218" stroke="rgba(139,92,246,0.155)" strokeWidth="0.9" />
               <circle
                 cx="320"
@@ -151,12 +154,10 @@ export function ArcaneSigilBackdrop({
           </div>
         </motion.div>
 
-        {/* Secondary peripheral arc framing wide desktop screens (1280px–1920px+) */}
         <svg
           viewBox="0 0 420 420"
           fill="none"
-          className="sigil-spin-cw absolute -right-28 bottom-[-12%] hidden h-[520px] w-[520px] opacity-85 xl:block"
-          style={isHeroActive ? undefined : { animationPlayState: "paused" }}
+          className="absolute -right-28 bottom-[-12%] hidden h-[520px] w-[520px] opacity-85 xl:block"
         >
           <circle cx="210" cy="210" r="196" stroke="rgba(192,132,252,0.08)" strokeWidth="0.85" />
           <circle
@@ -173,7 +174,6 @@ export function ArcaneSigilBackdrop({
         </svg>
       </motion.div>
 
-      {/* Secondary mobile/tablet magic-circle arc emerging softly while scrolling into #projects */}
       <motion.div
         data-testid="mobile-projects-sigil-arc"
         className="pointer-events-none absolute inset-0 xl:hidden"
@@ -186,8 +186,7 @@ export function ArcaneSigilBackdrop({
         <svg
           viewBox="0 0 420 420"
           fill="none"
-          className="sigil-spin-ccw absolute -right-24 -bottom-28 h-[320px] w-[320px] sm:-right-28 sm:-bottom-32 sm:h-[420px] sm:w-[420px]"
-          style={isProjectsArcActive ? undefined : { animationPlayState: "paused" }}
+          className="absolute -right-24 -bottom-28 h-[320px] w-[320px] sm:-right-28 sm:-bottom-32 sm:h-[420px] sm:w-[420px]"
         >
           <circle cx="210" cy="210" r="196" stroke="rgba(192,132,252,0.13)" strokeWidth="0.9" />
           <circle

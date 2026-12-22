@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { formatTrackTime, type MusicPlayerState } from "../hooks/useMusicPlayer";
+import { EqualizerBars } from "./EqualizerBars";
 
 interface MusicPlayerProps {
   player: MusicPlayerState;
@@ -131,17 +132,7 @@ export function MusicPlayer({
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07040F]/82 via-[#07040F]/28 to-[#07040F]/18"
               />
-              {isAudiblyPlaying ? (
-                <span
-                  aria-hidden="true"
-                  data-testid="music-equalizer"
-                  className="pointer-events-none absolute right-1 bottom-1 flex h-3.5 items-end gap-[2px] rounded bg-[#07040F]/78 px-1 py-[2px]"
-                >
-                  <span className="eq-bar eq-bar-1" />
-                  <span className="eq-bar eq-bar-2" />
-                  <span className="eq-bar eq-bar-3" />
-                </span>
-              ) : null}
+              {isAudiblyPlaying ? <EqualizerBars testId="music-equalizer" /> : null}
             </div>
 
             <div className="min-w-0 flex-1 leading-snug">

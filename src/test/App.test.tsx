@@ -31,6 +31,11 @@ import {
   type ProfileConfig,
 } from "../config/profile";
 import { formatTrackTime } from "../hooks/useMusicPlayer";
+import {
+  notifyFrameActivity,
+  resetFrameClockForTests,
+  subscribeFrameClock,
+} from "../lib/frameClock";
 
 /**
  * Lightweight EventTarget-backed HTMLAudioElement mock for deterministic playback tests.
@@ -529,8 +534,21 @@ describe("Bio site interactions and invariants", () => {
     expect(perchedBtn).toBeInTheDocument();
     const backdropImg = container.querySelector(`${bioSelector} > div[aria-hidden='true'] img`);
     expect(backdropImg).toBeInTheDocument();
-    expect(backdropImg?.className).toContain("invert");
+    expect(backdropImg?.getAttribute("src")).toBe(curatedArt.olruggioEtching);
+    expect(backdropImg?.className).not.toContain("invert");
     unmount();
+
+    const customInkConfig: ProfileConfig = {
+      ...profile,
+      cardBackdropArt: curatedArt.olruggioAnimeFull,
+      cardBackdropTone: "ink",
+    };
+    const resInk = render(<App config={customInkConfig} />);
+    fireEvent.keyDown(window, { key: "Enter" });
+    const customInkImg = resInk.container.querySelector(`${bioSelector} > div[aria-hidden='true'] img`);
+    expect(customInkImg).toBeInTheDocument();
+    expect(customInkImg?.className).toContain("invert");
+    resInk.unmount();
 
     const noCompanionConfig: ProfileConfig = {
       ...profile,
@@ -1737,6 +1755,7 @@ function createMockWebgl2LbsContext() {
     uniform1f: vi.fn((loc: string, val: number) => {
       uniform1fCalls.push({ loc, val });
     }),
+    uniform2f: vi.fn(),
     uniform4fv: vi.fn(),
     disable: vi.fn(),
     viewport: vi.fn(),
@@ -3884,6 +3903,7 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
       generateMipmap: vi.fn(),
       uniform1i: vi.fn(),
       uniform1f: vi.fn(),
+      uniform2f: vi.fn(),
       uniform4fv: vi.fn(),
       disable: vi.fn(),
       viewport: vi.fn(),
@@ -3939,7 +3959,8 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
     }
   });
 
-  it("locks MagicAtmosphereCanvas DPR to 1, renders via offscreen glow stamps, and paces calm idle at ~30fps", () => {
+  it("locks MagicAtmosphereCanvas DPR to 1, renders crisp glow/aurora stamps, and paces calm idle at ~20fps even with music playing", () => {
+    resetFrameClockForTests();
     const px = motionValue(0);
     const py = motionValue(0);
     const origDpr = window.devicePixelRatio;
@@ -3973,7 +3994,7 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
           pointerX={px}
           pointerY={py}
           enablePointerFx={false}
-          isMusicPlaying={false}
+          isMusicPlaying={true}
           entered={true}
         />,
       );
@@ -3981,34 +4002,36 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
       const canvas = container.querySelector("canvas")!;
       expect(wrapper).toHaveAttribute("data-canvas-dpr", "1");
       expect(canvas.width).toBe(window.innerWidth || 1280);
-      expect(mockCtx.createRadialGradient).toHaveBeenCalledTimes(3);
+      // 3 crisp 48x48 starlight stamps + 2 soft 64x64 aurora blooms
+      expect(mockCtx.createRadialGradient).toHaveBeenCalledTimes(5);
 
-      // Step past initial 1.2s active window so idle 30fps pacing engages
+      // Step past initial 1.2s active window so phase-locked 20fps calm idle engages (music does NOT force 60fps)
       let t = 0;
       act(() => {
         rafCallbacks.shift()?.(t);
         for (let i = 0; i < 40; i++) {
-          t += 40;
+          t += 50;
           rafCallbacks.shift()?.(t);
         }
       });
       expect(mockCtx.drawImage).toHaveBeenCalled();
 
-      // Advance only 16ms during calm idle -> frame skipped (0 extra clearRect)
+      // Advance only 32ms during calm idle -> frame skipped (0 extra clearRect)
       mockCtx.clearRect.mockClear();
       act(() => {
-        rafCallbacks.shift()?.(t + 16);
+        rafCallbacks.shift()?.(t + 32);
       });
       expect(mockCtx.clearRect).not.toHaveBeenCalled();
 
       // Waking via emitMagicBurst immediately draws on the next 16ms tick
       emitMagicBurst({ x: 200, y: 200, palette: "amethyst", count: 8 });
       act(() => {
-        rafCallbacks.shift()?.(t + 32);
+        rafCallbacks.shift()?.(t + 48);
       });
       expect(mockCtx.clearRect).toHaveBeenCalledTimes(1);
       unmount();
     } finally {
+      resetFrameClockForTests();
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
       getContextSpy.mockRestore();
       rafSpy.mockRestore();
@@ -4016,14 +4039,14 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
     }
   });
 
-  it("pauses Hero SVGs in ArcaneSigilBackdrop when heroActive is false and activates mobile projects arc", () => {
+  it("renders zero animated SVGs in default canvas-driven ArcaneSigilBackdrop and static SVGs in fallback mode", () => {
     const px = motionValue(0);
     const py = motionValue(0);
     const sy = motionValue(0);
     const op = motionValue(1);
     const projOp = motionValue(0.8);
 
-    const { container } = render(
+    const canvasView = render(
       <ArcaneSigilBackdrop
         pointerX={px}
         pointerY={py}
@@ -4032,17 +4055,87 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
         scrollOpacity={op}
         projectsArcOpacity={projOp}
         entered={true}
-        heroActive={false}
-        projectsArcActive={true}
+        canvasDriven={true}
       />,
     );
+    expect(canvasView.getByTestId("arcane-sigil-backdrop")).toHaveAttribute(
+      "data-sigil-renderer",
+      "canvas",
+    );
+    expect(canvasView.container.querySelectorAll("svg")).toHaveLength(0);
+    canvasView.unmount();
 
-    const svgs = container.querySelectorAll("svg");
+    const staticView = render(
+      <ArcaneSigilBackdrop
+        pointerX={px}
+        pointerY={py}
+        enablePointerFx={false}
+        scrollY={sy}
+        scrollOpacity={op}
+        projectsArcOpacity={projOp}
+        entered={true}
+        canvasDriven={false}
+      />,
+    );
+    expect(staticView.getByTestId("arcane-sigil-backdrop")).toHaveAttribute(
+      "data-sigil-renderer",
+      "svg-static",
+    );
+    const svgs = staticView.container.querySelectorAll("svg");
     expect(svgs).toHaveLength(4);
-    expect((svgs[0] as SVGElement).style.animationPlayState).toBe("paused");
-    expect((svgs[1] as SVGElement).style.animationPlayState).toBe("paused");
-    expect((svgs[2] as SVGElement).style.animationPlayState).toBe("paused");
-    expect((svgs[3] as SVGElement).style.animationPlayState).toBe("");
+    for (const svg of svgs) {
+      expect(svg.className.baseVal).not.toContain("sigil-spin");
+    }
+    staticView.unmount();
+  });
+
+  it("phase-locks multiple frameClock subscribers onto a single shared rAF and cleans up on unsubscribe", () => {
+    resetFrameClockForTests();
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      const tickA = vi.fn();
+      const tickB = vi.fn();
+      const unsubA = subscribeFrameClock({ onTick: tickA });
+      const unsubB = subscribeFrameClock({ onTick: tickB });
+
+      // Only one requestAnimationFrame scheduled for both subscribers
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+
+      rafCallbacks.shift()?.(100);
+      expect(tickA).toHaveBeenCalledTimes(1);
+      expect(tickB).toHaveBeenCalledTimes(1);
+
+      // 32ms later in calm idle -> skipped
+      rafCallbacks.shift()?.(132);
+      expect(tickA).toHaveBeenCalledTimes(1);
+      expect(tickB).toHaveBeenCalledTimes(1);
+
+      // 50ms later -> both fire on exact same VSync
+      rafCallbacks.shift()?.(150);
+      expect(tickA).toHaveBeenCalledTimes(2);
+      expect(tickB).toHaveBeenCalledTimes(2);
+
+      // Activity wakes clock immediately to 60fps
+      notifyFrameActivity(500);
+      rafCallbacks.shift()?.(166);
+      expect(tickA).toHaveBeenCalledTimes(3);
+      expect(tickB).toHaveBeenCalledTimes(3);
+
+      unsubA();
+      expect(cancelSpy).not.toHaveBeenCalled();
+      unsubB();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      resetFrameClockForTests();
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
   });
 
   it("keeps CurledBrushbuddyRig and GithubOrbitCompanion paused when entered=false and omits companion-shadow on live canvas", async () => {

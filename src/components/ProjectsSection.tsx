@@ -21,6 +21,7 @@ import {
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { emitBurstFromElement } from "../lib/magicFxBus";
 import { isNearViewportOnMount } from "../lib/rigEngine";
+import { subscribeFrameClock } from "../lib/frameClock";
 import {
   sampleRoundedRectPerimeter,
   wrapAngleDelta,
@@ -198,7 +199,7 @@ function ProjectsCompanion({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.26)_0%,rgba(251,191,36,0.08)_46%,transparent_74%)] opacity-55 transition-opacity duration-200 ease-out group-hover:opacity-100"
+        className="pointer-events-none absolute -inset-2.5 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.34)_0%,rgba(251,191,36,0.12)_48%,transparent_74%)] opacity-65 transition-opacity duration-200 ease-out group-hover:opacity-100"
       />
       <div className={rigActive ? "relative w-[72px] sm:w-[88px]" : "animate-companion-snooze relative w-[72px] sm:w-[88px]"}>
         {useAnimatedRig ? (
@@ -247,7 +248,6 @@ interface GithubOrbitCompanionProps {
 }
 
 const ORBIT_SPEED_PX_S = 30;
-const ORBIT_MIN_FRAME_MS = 15.5;
 
 /**
  * Wraps the "Весь GitHub" CTA with an orbiting Brushbuddy smoothly traversing
@@ -384,10 +384,9 @@ function GithubOrbitCompanion({
     }
 
     let disposed = false;
-    let rafId = 0;
+    let unsubscribeClock: (() => void) | null = null;
     let isRunning = false;
     let isVisible = isNearViewportOnMount(stage);
-    let lastDrawTime = 0;
     let distance = Math.max(0, rectW * 0.35);
     let speedMul = 1;
     let smoothAngleDeg = 0;
@@ -406,26 +405,19 @@ function GithubOrbitCompanion({
       !disposed && enteredRef.current && isVisible && !document.hidden;
 
     const stopLoop = () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
+      if (unsubscribeClock) {
+        unsubscribeClock();
+        unsubscribeClock = null;
       }
       isRunning = false;
-      lastDrawTime = 0;
       mover.dataset.orbitLoop = "paused";
     };
 
-    const tick = (now: number) => {
+    const tick = (_now: number, dt: number) => {
       if (!shouldRun()) {
         stopLoop();
         return;
       }
-      if (lastDrawTime !== 0 && now - lastDrawTime < ORBIT_MIN_FRAME_MS) {
-        rafId = window.requestAnimationFrame(tick);
-        return;
-      }
-      const dt = lastDrawTime === 0 ? 0.016 : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
-      lastDrawTime = now;
 
       const targetMul = isHoveredRef.current ? 0 : 1;
       speedMul += (targetMul - speedMul) * (1 - Math.exp(-7.0 * dt));
@@ -439,16 +431,15 @@ function GithubOrbitCompanion({
       smoothAngleDeg +=
         wrapAngleDelta(smoothAngleDeg, poseScratch.angleDeg) * (1 - Math.exp(-7.5 * dt));
       applyTransform(poseScratch.x, poseScratch.y, smoothAngleDeg);
-
-      rafId = window.requestAnimationFrame(tick);
     };
 
     const startLoop = () => {
       if (isRunning || !shouldRun()) return;
       isRunning = true;
-      lastDrawTime = 0;
       mover.dataset.orbitLoop = "running";
-      rafId = window.requestAnimationFrame(tick);
+      unsubscribeClock = subscribeFrameClock({
+        onTick: tick,
+      });
     };
 
     syncLoopRef.current = () => {
@@ -917,6 +908,15 @@ export function ProjectsSection({
       aria-labelledby="projects-heading"
       className="relative z-10 mx-auto w-full max-w-6xl scroll-mt-20 px-4 pt-12 pb-20 sm:scroll-mt-24 sm:px-6 sm:pt-16 sm:pb-24 2xl:max-w-[1260px]"
     >
+      {/* Non-fixed subtle radial wash giving #projects depth with zero extra fullscreen fixed layer */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 -top-10 bottom-0 -z-10"
+        style={{
+          background:
+            "radial-gradient(640px 440px at 78% 18%, rgba(139, 92, 246, 0.11) 0%, rgba(12, 7, 22, 0.18) 48%, transparent 74%), radial-gradient(520px 380px at 18% 82%, rgba(192, 132, 252, 0.07) 0%, transparent 72%)",
+        }}
+      />
       {/* Header row with title, subtitle, optional GitHub CTA & curled Brushbuddy */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">

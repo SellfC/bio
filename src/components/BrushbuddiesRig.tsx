@@ -19,6 +19,7 @@ import {
   type RigBoneTransform,
   type RigDebugTuning,
 } from "../lib/rigEngine";
+import { notifyFrameActivity, subscribeFrameClock } from "../lib/frameClock";
 
 export interface BrushbuddiesRigProps {
   fallbackSrc: string;
@@ -37,11 +38,8 @@ export interface BrushbuddiesRigProps {
   onRigStateChange?: (active: boolean) => void;
 }
 
-const MIN_ACTIVE_FRAME_MS = 15.5;
-const MIN_IDLE_FRAME_MS = 32.0;
-
 /**
- * Multi-layer 60fps Canvas2D articulated rig for the perched Brushbuddies pair.
+ * Multi-layer Canvas2D articulated rig for the perched Brushbuddies pair.
  *
  * Independent async motions:
  *   - White & black fluffy tails wag at distinct frequencies with cursor/tap spring inertia
@@ -110,6 +108,7 @@ export function BrushbuddiesRig({
     if (tapCount > prevTapRef.current) {
       excitementRef.current = Math.min(1.3, excitementRef.current * 0.4 + 1.0);
       pendingExciteImpulseRef.current += 1;
+      notifyFrameActivity(950);
     }
     prevTapRef.current = tapCount;
   }, [entered, tapCount, prefersReducedMotion]);
@@ -118,6 +117,9 @@ export function BrushbuddiesRig({
     if (!entered || prefersReducedMotion) {
       prevEngagedRef.current = isCardEngaged;
       return;
+    }
+    if (isCardEngaged !== prevEngagedRef.current) {
+      notifyFrameActivity(950);
     }
     if (isCardEngaged && !prevEngagedRef.current) {
       excitementRef.current = Math.min(1.0, excitementRef.current + 0.5);
@@ -213,12 +215,11 @@ export function BrushbuddiesRig({
     ];
 
     let disposed = false;
-    let rafId = 0;
+    let unsubscribeClock: (() => void) | null = null;
     let isRunning = false;
     let isVisible = isNearViewportOnMount(container);
     let assetsLoaded = false;
     let simTime = 0;
-    let lastDrawTime = 0;
     let lastPtrActivityMs = 0;
     let prevTargetPtrX = 0;
     let prevTargetPtrY = 0;
@@ -338,16 +339,27 @@ export function BrushbuddiesRig({
     };
 
     const stopLoop = () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
+      if (unsubscribeClock) {
+        unsubscribeClock();
+        unsubscribeClock = null;
       }
       isRunning = false;
-      lastDrawTime = 0;
       container.dataset.rigLoop = "paused";
     };
 
-    const tick = (now: number) => {
+    const isHighRateNeeded = () => {
+      const now = performance.now();
+      return (
+        simTime < 1.2 ||
+        excitementRef.current > 0.02 ||
+        pendingExciteImpulseRef.current > 0 ||
+        extraOverlays[0].opacity > 0.01 ||
+        extraOverlays[1].opacity > 0.01 ||
+        now - lastPtrActivityMs < 950
+      );
+    };
+
+    const tick = (now: number, dt: number) => {
       if (disposed || !isVisible || document.hidden || !enteredRef.current) {
         stopLoop();
         return;
@@ -364,33 +376,12 @@ export function BrushbuddiesRig({
         prevTargetPtrX = curPtrX;
         prevTargetPtrY = curPtrY;
         lastPtrActivityMs = now;
+        notifyFrameActivity(950);
       }
 
-      const isActive =
-        simTime < 1.2 ||
-        engagedRef.current ||
-        excitementRef.current > 0.02 ||
-        pendingExciteImpulseRef.current > 0 ||
-        extraOverlays[0].opacity > 0.01 ||
-        extraOverlays[1].opacity > 0.01 ||
-        now - lastPtrActivityMs < 1200;
-      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
-
-      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
-        rafId = window.requestAnimationFrame(tick);
-        return;
-      }
-
-      const dt =
-        lastDrawTime === 0
-          ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
-      lastDrawTime = now;
       simTime += dt;
-
       evaluatePose(dt);
       drawFrame();
-      rafId = window.requestAnimationFrame(tick);
     };
 
     const startLoop = () => {
@@ -405,9 +396,11 @@ export function BrushbuddiesRig({
         return;
       }
       isRunning = true;
-      lastDrawTime = 0;
       container.dataset.rigLoop = "running";
-      rafId = window.requestAnimationFrame(tick);
+      unsubscribeClock = subscribeFrameClock({
+        isActive: isHighRateNeeded,
+        onTick: tick,
+      });
     };
 
     syncLoopRef.current = () => {

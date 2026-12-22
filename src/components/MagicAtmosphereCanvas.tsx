@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { MotionValue } from "framer-motion";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { notifyFrameActivity, subscribeFrameClock } from "../lib/frameClock";
 import { subscribeMagicBurst, type MagicBurstPalette } from "../lib/magicFxBus";
 
 export interface MagicAtmosphereCanvasProps {
@@ -9,6 +10,7 @@ export interface MagicAtmosphereCanvasProps {
   enablePointerFx: boolean;
   isMusicPlaying: boolean;
   entered: boolean;
+  hasProjects?: boolean;
 }
 
 interface AmbientMote {
@@ -49,26 +51,42 @@ interface GlyphRing {
   colorIdx: number;
 }
 
-const MAX_AMBIENT = 30;
-const MOBILE_AMBIENT = 22;
-const STAMP_SIZE = 32;
-const MIN_ACTIVE_FRAME_MS = 15.5;
-const MIN_IDLE_FRAME_MS = 32.0;
+interface AstrolabeBitmaps {
+  outer: HTMLCanvasElement;
+  inner: HTMLCanvasElement;
+  peripheral: HTMLCanvasElement;
+}
+
+const MAX_AMBIENT = 34;
+const MOBILE_AMBIENT = 26;
+const STAMP_SIZE = 48;
+const AURORA_STAMP_SIZE = 64;
+const RING_BITMAP_SIZE = 640;
+const PERIPHERAL_BITMAP_SIZE = 420;
 const TRAIL_POOL_SIZE = 36;
 const BURST_POOL_SIZE = 48;
 const RING_POOL_SIZE = 10;
-const CONSTELLATION_RADIUS = 145;
+const CONSTELLATION_RADIUS = 152;
 const CONSTELLATION_RADIUS_SQ = CONSTELLATION_RADIUS * CONSTELLATION_RADIUS;
-const CONSTELLATION_CHORD_SQ = 115 * 115;
+const CONSTELLATION_CHORD_SQ = 118 * 118;
+const CONSTELLATION_LINGER_MS = 1600;
 const TAP_MAX_DRAG_PX = 14;
 const TAP_THROTTLE_MS = 280;
 const RUNE_DASH = [4, 7];
 const EMPTY_DASH: number[] = [];
+const CW_RAD_PER_SEC = (Math.PI * 2) / 110;
+const CCW_RAD_PER_SEC = -(Math.PI * 2) / 150;
 
 const COLOR_PREFIXES = [
   "rgba(192,132,252,", // silver-amethyst
   "rgba(139,92,246,",  // violet ink
   "rgba(251,191,36,",  // warm lantern amber
+] as const;
+
+const CORE_RGB = [
+  "rgba(243,232,255,", // crisp amethyst starlight core
+  "rgba(221,214,254,", // crisp violet starlight core
+  "rgba(254,243,199,", // crisp lantern core
 ] as const;
 
 function pickColorIndex(palette: MagicBurstPalette | undefined, seed: number): number {
@@ -80,41 +98,231 @@ function pickColorIndex(palette: MagicBurstPalette | undefined, seed: number): n
   return 0;
 }
 
-const STAMP_COLORS = [
-  "rgba(192,132,252,", // silver-amethyst
-  "rgba(139,92,246,",  // violet ink
-  "rgba(251,191,36,",  // warm lantern amber
-] as const;
-
-function createGlowStamps(): HTMLCanvasElement[] | null {
+function makeOffscreenContext(
+  size: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
   if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas.getContext("2d");
+  } catch {
+    ctx = null;
+  }
+  if (!ctx || typeof ctx.createRadialGradient !== "function") return null;
+  return { canvas, ctx };
+}
+
+/** Crisp 48x48 starlight stamps: bright pinpoint core + saturated mid ring + clean soft halo. */
+function createGlowStamps(): HTMLCanvasElement[] | null {
   const stamps: HTMLCanvasElement[] = [];
-  for (let i = 0; i < STAMP_COLORS.length; i++) {
-    const c = document.createElement("canvas");
-    c.width = STAMP_SIZE;
-    c.height = STAMP_SIZE;
-    let sctx: CanvasRenderingContext2D | null = null;
-    try {
-      sctx = c.getContext("2d");
-    } catch {
-      sctx = null;
-    }
-    if (!sctx || typeof sctx.createRadialGradient !== "function") {
-      return null;
-    }
+  for (let i = 0; i < COLOR_PREFIXES.length; i++) {
+    const off = makeOffscreenContext(STAMP_SIZE);
+    if (!off) return null;
     const half = STAMP_SIZE / 2;
-    const prefix = STAMP_COLORS[i];
-    const grad = sctx.createRadialGradient(half, half, 0, half, half, half);
-    grad.addColorStop(0, `${prefix}1)`);
-    grad.addColorStop(0.26, `${prefix}0.92)`);
-    grad.addColorStop(0.36, `${prefix}0.34)`);
-    grad.addColorStop(0.68, `${prefix}0.1)`);
+    const prefix = COLOR_PREFIXES[i];
+    const core = CORE_RGB[i];
+    const grad = off.ctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, `${core}1)`);
+    grad.addColorStop(0.11, `${core}0.96)`);
+    grad.addColorStop(0.22, `${prefix}0.78)`);
+    grad.addColorStop(0.38, `${prefix}0.24)`);
+    grad.addColorStop(0.66, `${prefix}0.06)`);
     grad.addColorStop(1, `${prefix}0)`);
-    sctx.fillStyle = grad;
-    sctx.fillRect(0, 0, STAMP_SIZE, STAMP_SIZE);
-    stamps.push(c);
+    off.ctx.fillStyle = grad;
+    off.ctx.fillRect(0, 0, STAMP_SIZE, STAMP_SIZE);
+    stamps.push(off.canvas);
   }
   return stamps;
+}
+
+/** Two tiny 64x64 nebula stamps that replace 2 expensive fullscreen 60Hz CSS aurora layers. */
+function createAuroraStamps(): HTMLCanvasElement[] | null {
+  const specs = [
+    ["rgba(139,92,246,0.16)", "rgba(76,29,149,0.06)", "rgba(139,92,246,0)"],
+    ["rgba(192,132,252,0.12)", "rgba(251,191,36,0.045)", "rgba(192,132,252,0)"],
+  ] as const;
+  const stamps: HTMLCanvasElement[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    const off = makeOffscreenContext(AURORA_STAMP_SIZE);
+    if (!off) return null;
+    const half = AURORA_STAMP_SIZE / 2;
+    const grad = off.ctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, specs[i][0]);
+    grad.addColorStop(0.45, specs[i][1]);
+    grad.addColorStop(1, specs[i][2]);
+    off.ctx.fillStyle = grad;
+    off.ctx.fillRect(0, 0, AURORA_STAMP_SIZE, AURORA_STAMP_SIZE);
+    stamps.push(off.canvas);
+  }
+  return stamps;
+}
+
+/** Pre-bake Witch Hat Atelier astrolabe rings once into offscreen canvases (zero per-frame SVG rasterization). */
+function createAstrolabeBitmaps(): AstrolabeBitmaps | null {
+  if (typeof document === "undefined") return null;
+
+  const outerOff = makeOffscreenContext(RING_BITMAP_SIZE);
+  const innerOff = makeOffscreenContext(RING_BITMAP_SIZE);
+  const periOff = makeOffscreenContext(PERIPHERAL_BITMAP_SIZE);
+  if (!outerOff || !innerOff || !periOff) return null;
+
+  const canStrokeShapes =
+    typeof outerOff.ctx.arc === "function" &&
+    typeof outerOff.ctx.beginPath === "function" &&
+    typeof outerOff.ctx.stroke === "function" &&
+    typeof outerOff.ctx.moveTo === "function" &&
+    typeof outerOff.ctx.lineTo === "function" &&
+    typeof outerOff.ctx.save === "function" &&
+    typeof outerOff.ctx.restore === "function" &&
+    typeof outerOff.ctx.translate === "function" &&
+    typeof outerOff.ctx.rotate === "function";
+  if (!canStrokeShapes) return null;
+
+  const hasDash = typeof outerOff.ctx.setLineDash === "function";
+  const c = RING_BITMAP_SIZE / 2;
+
+  // Outer ring: concentric hairlines, dashed rune ring, amber circle, 36 ticks
+  const oc = outerOff.ctx;
+  oc.strokeStyle = "rgba(192,132,252,0.16)";
+  oc.lineWidth = 1.05;
+  oc.beginPath();
+  oc.arc(c, c, 298, 0, Math.PI * 2);
+  oc.stroke();
+
+  if (hasDash) oc.setLineDash([6, 10]);
+  oc.strokeStyle = "rgba(192,132,252,0.12)";
+  oc.lineWidth = 0.85;
+  oc.beginPath();
+  oc.arc(c, c, 282, 0, Math.PI * 2);
+  oc.stroke();
+  if (hasDash) oc.setLineDash(EMPTY_DASH);
+
+  oc.strokeStyle = "rgba(251,191,36,0.12)";
+  oc.lineWidth = 0.85;
+  oc.beginPath();
+  oc.arc(c, c, 256, 0, Math.PI * 2);
+  oc.stroke();
+
+  for (let i = 0; i < 36; i++) {
+    const deg = i * 10;
+    const isMajor = deg % 30 === 0;
+    oc.save();
+    oc.translate(c, c);
+    oc.rotate((deg * Math.PI) / 180);
+    oc.strokeStyle = isMajor ? "rgba(251,191,36,0.18)" : "rgba(192,132,252,0.125)";
+    oc.lineWidth = isMajor ? 1.1 : 0.8;
+    oc.beginPath();
+    oc.moveTo(0, isMajor ? -298 : -292);
+    oc.lineTo(0, isMajor ? -276 : -282);
+    oc.stroke();
+    oc.restore();
+  }
+
+  // Inner ring: violet circle, dotted circle, dual triangles, 4 compass axes, 12 dots, center circle
+  const ic = innerOff.ctx;
+  ic.strokeStyle = "rgba(139,92,246,0.175)";
+  ic.lineWidth = 1.0;
+  ic.beginPath();
+  ic.arc(c, c, 218, 0, Math.PI * 2);
+  ic.stroke();
+
+  if (hasDash) ic.setLineDash([2, 7]);
+  ic.strokeStyle = "rgba(192,132,252,0.12)";
+  ic.lineWidth = 0.85;
+  ic.beginPath();
+  ic.arc(c, c, 164, 0, Math.PI * 2);
+  ic.stroke();
+  if (hasDash) ic.setLineDash(EMPTY_DASH);
+
+  ic.strokeStyle = "rgba(192,132,252,0.095)";
+  ic.lineWidth = 0.85;
+  ic.beginPath();
+  ic.moveTo(320, 104);
+  ic.lineTo(507, 428);
+  ic.lineTo(133, 428);
+  ic.closePath();
+  ic.stroke();
+
+  ic.strokeStyle = "rgba(251,191,36,0.085)";
+  ic.lineWidth = 0.8;
+  ic.beginPath();
+  ic.moveTo(320, 536);
+  ic.lineTo(133, 212);
+  ic.lineTo(507, 212);
+  ic.closePath();
+  ic.stroke();
+
+  for (let i = 0; i < 4; i++) {
+    ic.save();
+    ic.translate(c, c);
+    ic.rotate((i * 45 * Math.PI) / 180);
+    ic.strokeStyle = "rgba(192,132,252,0.08)";
+    ic.lineWidth = 0.8;
+    ic.beginPath();
+    ic.moveTo(0, -252);
+    ic.lineTo(0, 252);
+    ic.stroke();
+    ic.restore();
+  }
+
+  for (let i = 0; i < 12; i++) {
+    const deg = i * 30;
+    ic.save();
+    ic.translate(c, c);
+    ic.rotate((deg * Math.PI) / 180);
+    ic.fillStyle = deg % 90 === 0 ? "rgba(251,191,36,0.28)" : "rgba(192,132,252,0.24)";
+    ic.beginPath();
+    ic.arc(0, -218, deg % 90 === 0 ? 3.0 : 1.8, 0, Math.PI * 2);
+    ic.fill();
+    ic.restore();
+  }
+
+  ic.strokeStyle = "rgba(192,132,252,0.12)";
+  ic.lineWidth = 0.85;
+  ic.beginPath();
+  ic.arc(c, c, 88, 0, Math.PI * 2);
+  ic.stroke();
+
+  // Peripheral arc for wide desktop corner & mobile #projects scroll-in
+  const pc = periOff.ctx;
+  const pCenter = PERIPHERAL_BITMAP_SIZE / 2;
+  pc.strokeStyle = "rgba(192,132,252,0.13)";
+  pc.lineWidth = 0.95;
+  pc.beginPath();
+  pc.arc(pCenter, pCenter, 196, 0, Math.PI * 2);
+  pc.stroke();
+
+  if (hasDash) pc.setLineDash([4, 12]);
+  pc.strokeStyle = "rgba(251,191,36,0.11)";
+  pc.lineWidth = 0.85;
+  pc.beginPath();
+  pc.arc(pCenter, pCenter, 168, 0, Math.PI * 2);
+  pc.stroke();
+  if (hasDash) pc.setLineDash(EMPTY_DASH);
+
+  pc.strokeStyle = "rgba(139,92,246,0.11)";
+  pc.lineWidth = 0.85;
+  pc.beginPath();
+  pc.arc(pCenter, pCenter, 126, 0, Math.PI * 2);
+  pc.stroke();
+
+  pc.strokeStyle = "rgba(192,132,252,0.075)";
+  pc.lineWidth = 0.75;
+  pc.beginPath();
+  pc.moveTo(14, pCenter);
+  pc.lineTo(PERIPHERAL_BITMAP_SIZE - 14, pCenter);
+  pc.moveTo(pCenter, 14);
+  pc.lineTo(pCenter, PERIPHERAL_BITMAP_SIZE - 14);
+  pc.stroke();
+
+  return {
+    outer: outerOff.canvas,
+    inner: innerOff.canvas,
+    peripheral: periOff.canvas,
+  };
 }
 
 function createAmbientPool(width: number, height: number): AmbientMote[] {
@@ -123,17 +331,17 @@ function createAmbientPool(width: number, height: number): AmbientMote[] {
     const depth = i % 3;
     const isLantern = i % 7 === 0;
     const isInk = !isLantern && i % 2 === 0;
-    const depthScale = depth === 0 ? 0.55 : depth === 1 ? 0.88 : 1.25;
+    const depthScale = depth === 0 ? 0.6 : depth === 1 ? 0.92 : 1.28;
     pool.push({
       x: Math.random() * width,
       y: Math.random() * height,
       vx: (Math.random() - 0.5) * 9 * depthScale,
       vy: -(6 + Math.random() * 11) * depthScale,
-      radius: (isLantern ? 1.8 : 1.2 + Math.random() * 1.4) * depthScale,
+      radius: (isLantern ? 1.9 : 1.25 + Math.random() * 1.45) * depthScale,
       depth,
-      baseAlpha: isLantern ? 0.24 + Math.random() * 0.16 : 0.13 + Math.random() * 0.15,
+      baseAlpha: isLantern ? 0.34 + Math.random() * 0.18 : 0.20 + Math.random() * 0.18,
       phase: Math.random() * Math.PI * 2,
-      twinkleSpeed: 0.9 + Math.random() * 1.4,
+      twinkleSpeed: 0.95 + Math.random() * 1.4,
       colorIdx: isLantern ? 2 : isInk ? 1 : 0,
     });
   }
@@ -170,18 +378,41 @@ function createRingPool(size: number): GlyphRing[] {
       maxLife: 0.62,
       startR: 8,
       endR: 60,
-      alpha: 0.36,
+      alpha: 0.42,
       colorIdx: 0,
     });
   }
   return pool;
 }
 
+function getHeroAstrolabeSize(width: number): number {
+  if (width >= 1280) return 780;
+  if (width >= 1024) return 700;
+  if (width >= 768) return 580;
+  if (width >= 640) return 420;
+  if (width >= 400) return 380;
+  return 340;
+}
+
+function getHeroAstrolabeAnchor(width: number, height: number): [number, number] {
+  if (width >= 1280) return [width * 0.33, height * 0.46];
+  if (width >= 1024) return [width * 0.34, height * 0.46];
+  if (width >= 768) return [width * 0.36, height * 0.46];
+  if (width >= 640) return [width * 0.5, height * 0.28];
+  return [width * 0.5, height * 0.24];
+}
+
+function clamp01(value: number): number {
+  return value <= 0 ? 0 : value >= 1 ? 1 : value;
+}
+
 /**
- * Lightweight 60fps Canvas2D Witch Hat Atelier atmosphere:
- * 3-depth floating ink motes & rare amber lantern sparks, fine-pointer micro-spark trail,
- * ultra-subtle cursor constellation threads, subtle music reactivity, and interactive click
- * bursts with expanding glyph rings (0 per-frame allocations).
+ * Unified Witch Hat Atelier atmosphere canvas subscribed to the shared phase-locked frame clock:
+ * - Pre-baked rotating astrolabe rings & desktop/mobile peripheral arcs (replaces 60Hz spinning SVGs)
+ * - Soft drifting nebula blooms (replaces 2 fullscreen 60Hz CSS aurora layers)
+ * - Crisp 48x48 starlight ink motes & amber lantern sparks (0 per-frame allocations)
+ * - Constellation threads illuminate on active pointer/touch movement and fade out smoothly at rest
+ * - Stays at calm phase-locked 20fps even while music plays or pointer rests stationary
  */
 export function MagicAtmosphereCanvas({
   pointerX,
@@ -189,6 +420,7 @@ export function MagicAtmosphereCanvas({
   enablePointerFx,
   isMusicPlaying,
   entered,
+  hasProjects = true,
 }: MagicAtmosphereCanvasProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -199,6 +431,7 @@ export function MagicAtmosphereCanvas({
   const enablePointerRef = useRef(enablePointerFx);
   const musicPlayingRef = useRef(isMusicPlaying);
   const enteredRef = useRef(entered);
+  const hasProjectsRef = useRef(hasProjects);
   const syncLoopRef = useRef<(() => void) | null>(null);
 
   pointerXRef.current = pointerX;
@@ -206,6 +439,7 @@ export function MagicAtmosphereCanvas({
   enablePointerRef.current = enablePointerFx;
   musicPlayingRef.current = isMusicPlaying;
   enteredRef.current = entered;
+  hasProjectsRef.current = hasProjects;
 
   useEffect(() => {
     syncLoopRef.current?.();
@@ -234,6 +468,14 @@ export function MagicAtmosphereCanvas({
 
     const drawCtx = ctx;
     const glowStamps = createGlowStamps();
+    const auroraStamps = createAuroraStamps();
+    const astrolabe = createAstrolabeBitmaps();
+    const canTransform =
+      typeof drawCtx.save === "function" &&
+      typeof drawCtx.restore === "function" &&
+      typeof drawCtx.translate === "function" &&
+      typeof drawCtx.rotate === "function";
+
     let width = window.innerWidth || 1280;
     let height = window.innerHeight || 720;
     const dpr = 1;
@@ -271,8 +513,8 @@ export function MagicAtmosphereCanvas({
       p.vy = vy * 0.14 - 8 - Math.random() * 14;
       p.life = 0;
       p.maxLife = (isTouch ? 0.56 : 0.48) + Math.random() * 0.34;
-      p.radius = (isTouch ? 1.25 : 1.0) + Math.random() * 1.3;
-      p.alpha = (isTouch ? 0.44 : 0.32) + Math.random() * 0.08;
+      p.radius = (isTouch ? 1.3 : 1.05) + Math.random() * 1.3;
+      p.alpha = (isTouch ? 0.5 : 0.38) + Math.random() * 0.1;
       p.colorIdx = Math.random() < (isTouch ? 0.32 : 0.22) ? 2 : Math.random() < 0.5 ? 0 : 1;
     };
 
@@ -290,8 +532,8 @@ export function MagicAtmosphereCanvas({
         p.vy = Math.sin(angle) * speed - 12;
         p.life = 0;
         p.maxLife = 0.58 + Math.random() * 0.48;
-        p.radius = 1.3 + Math.random() * 2.1;
-        p.alpha = 0.52 + Math.random() * 0.22;
+        p.radius = 1.35 + Math.random() * 2.15;
+        p.alpha = 0.58 + Math.random() * 0.24;
         p.colorIdx = pickColorIndex(palette, burstSeed++);
       }
     };
@@ -306,19 +548,23 @@ export function MagicAtmosphereCanvas({
       r.maxLife = 0.62;
       r.startR = 8;
       r.endR = 56 + (burstSeed % 15);
-      r.alpha = palette === "lantern" ? 0.34 : 0.38;
+      r.alpha = palette === "lantern" ? 0.38 : 0.42;
       r.colorIdx = palette === "lantern" ? 2 : palette === "amethyst" ? 0 : burstSeed % 3 === 0 ? 2 : 0;
     };
 
     let lastExternalBurstMs = -1000;
     let lastActivityMs = 0;
-    const markActivity = () => {
+    let lastPointerMoveMs = -10000;
+    const markActivity = (durationMs = 950) => {
       lastActivityMs = performance.now();
+      notifyFrameActivity(durationMs);
     };
+
     const unsubscribeBurst = subscribeMagicBurst((event) => {
       const now = performance.now();
       lastExternalBurstMs = now;
       lastActivityMs = now;
+      notifyFrameActivity(1100);
       const count = event.count ?? 12;
       spawnBurst(event.x, event.y, event.palette, count);
       if (event.ring ?? count >= 6) {
@@ -359,6 +605,7 @@ export function MagicAtmosphereCanvas({
       if (now - lastTapBurstMs < TAP_THROTTLE_MS) return;
       if (now - lastExternalBurstMs < 90) return;
       lastTapBurstMs = now;
+      markActivity(1000);
       spawnBurst(x, y, "mixed", 7);
       spawnRing(x, y, "mixed");
     };
@@ -372,6 +619,7 @@ export function MagicAtmosphereCanvas({
       trailAccum = 0;
       lastConstellationX = x;
       lastConstellationY = y;
+      lastPointerMoveMs = performance.now();
       constellationFade = 1;
     };
 
@@ -384,6 +632,7 @@ export function MagicAtmosphereCanvas({
       touchMovedPx += step;
       lastConstellationX = x;
       lastConstellationY = y;
+      lastPointerMoveMs = performance.now();
       constellationFade = 1;
       trailAccum += step;
       if (trailAccum >= 18) {
@@ -403,6 +652,7 @@ export function MagicAtmosphereCanvas({
     const handlePointerMove = (event: PointerEvent) => {
       if (!enteredRef.current) return;
       markActivity();
+      const now = performance.now();
       if (event.pointerType === "touch") {
         if (!pointerTouchActive) {
           pointerTouchActive = true;
@@ -415,6 +665,7 @@ export function MagicAtmosphereCanvas({
       }
 
       if (!enablePointerRef.current) return;
+      lastPointerMoveMs = now;
       if (lastPtrX < -500) {
         lastPtrX = event.clientX;
         lastPtrY = event.clientY;
@@ -524,9 +775,7 @@ export function MagicAtmosphereCanvas({
     };
 
     let disposed = false;
-    let rafId = 0;
-    let isRunning = false;
-    let lastDrawTime = 0;
+    let unsubscribeClock: (() => void) | null = null;
     let lastScrollY = typeof window.scrollY === "number" ? window.scrollY : 0;
     let simTime = 0;
     let smoothPtrX = 0;
@@ -584,8 +833,8 @@ export function MagicAtmosphereCanvas({
         const progress = p.life / p.maxLife;
         const fade = (1 - progress) * (1 - progress);
         const alpha = p.alpha * fade;
-        const r = p.radius * (1 - progress * 0.45);
-        drawGlowParticle(p.x, p.y, r, alpha, p.colorIdx, 6.4);
+        const r = p.radius * (1 - progress * 0.42);
+        drawGlowParticle(p.x, p.y, r, alpha, p.colorIdx, 6.8);
       }
       return alive;
     };
@@ -609,17 +858,16 @@ export function MagicAtmosphereCanvas({
         const alpha = ring.alpha * inv * inv;
         const prefix = COLOR_PREFIXES[ring.colorIdx];
 
-        drawCtx.lineWidth = 1.1;
+        drawCtx.lineWidth = 1.15;
         drawCtx.strokeStyle = `${prefix}${alpha.toFixed(3)})`;
         drawCtx.beginPath();
         drawCtx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
         drawCtx.stroke();
 
-        // Delicate inner dashed rune arc
         if (hasDash) {
           drawCtx.setLineDash(RUNE_DASH);
-          drawCtx.lineWidth = 0.8;
-          drawCtx.strokeStyle = `${prefix}${(alpha * 0.62).toFixed(3)})`;
+          drawCtx.lineWidth = 0.85;
+          drawCtx.strokeStyle = `${prefix}${(alpha * 0.65).toFixed(3)})`;
           drawCtx.beginPath();
           drawCtx.arc(ring.x, ring.y, radius * 0.72, progress * 0.9, progress * 0.9 + Math.PI * 1.45);
           drawCtx.stroke();
@@ -636,7 +884,97 @@ export function MagicAtmosphereCanvas({
       return false;
     };
 
-    const tick = (now: number) => {
+    const drawBackdropAtmosphere = (scrollNorm: number) => {
+      // Soft slowly drifting aurora blooms (replaces 2 expensive fullscreen 60Hz CSS animations)
+      if (auroraStamps) {
+        const ax = width * (0.24 + Math.sin(simTime * 0.16) * 0.04);
+        const ay = height * (0.28 + Math.cos(simTime * 0.13) * 0.035);
+        const aSize = Math.max(width, height) * 0.78;
+        drawCtx.globalAlpha = 0.56 + 0.16 * Math.sin(simTime * 0.22) + musicBoost * 0.14;
+        drawCtx.drawImage(auroraStamps[0], ax - aSize * 0.5, ay - aSize * 0.5, aSize, aSize);
+
+        const bx = width * (0.80 + Math.cos(simTime * 0.14 + 1.1) * 0.04);
+        const by = height * (0.24 + Math.sin(simTime * 0.11 + 0.6) * 0.04);
+        const bSize = Math.max(width, height) * 0.64;
+        drawCtx.globalAlpha = 0.44 + 0.14 * Math.cos(simTime * 0.19) + musicBoost * 0.1;
+        drawCtx.drawImage(auroraStamps[1], bx - bSize * 0.5, by - bSize * 0.5, bSize, bSize);
+      }
+
+      if (!astrolabe || !canTransform) return;
+
+      const heroOpacity = hasProjectsRef.current
+        ? clamp01(1 - (scrollNorm - 0.18) / 0.67)
+        : 1;
+      const heroShiftY = hasProjectsRef.current ? -72 * scrollNorm : 0;
+
+      if (heroOpacity > 0.01) {
+        const size = getHeroAstrolabeSize(width);
+        const [baseX, baseY] = getHeroAstrolabeAnchor(width, height);
+        const pxOffset = enablePointerRef.current ? smoothPtrX * 10 : 0;
+        const pyOffset = enablePointerRef.current ? smoothPtrY * 8 : 0;
+        const cx = baseX + pxOffset;
+        const cy = baseY + pyOffset + heroShiftY;
+        const half = size * 0.5;
+        const baseAlpha = width >= 768 ? 0.86 : 1.0;
+
+        drawCtx.globalAlpha = baseAlpha * heroOpacity;
+        drawCtx.save();
+        drawCtx.translate(cx, cy);
+        drawCtx.rotate(simTime * CW_RAD_PER_SEC);
+        drawCtx.drawImage(astrolabe.outer, -half, -half, size, size);
+        drawCtx.restore();
+
+        drawCtx.save();
+        drawCtx.translate(cx, cy);
+        drawCtx.rotate(simTime * CCW_RAD_PER_SEC);
+        drawCtx.drawImage(astrolabe.inner, -half, -half, size, size);
+        drawCtx.restore();
+
+        // Secondary desktop peripheral arc (>= 1280px)
+        if (width >= 1280) {
+          const pSize = 520;
+          const pHalf = pSize * 0.5;
+          drawCtx.globalAlpha = 0.82 * heroOpacity;
+          drawCtx.save();
+          drawCtx.translate(width - 112 + pHalf, height * 1.12 - pHalf + heroShiftY);
+          drawCtx.rotate(simTime * CW_RAD_PER_SEC);
+          drawCtx.drawImage(astrolabe.peripheral, -pHalf, -pHalf, pSize, pSize);
+          drawCtx.restore();
+        }
+      }
+
+      // Secondary mobile/tablet arc emerging softly while scrolling into #projects
+      if (hasProjectsRef.current && width < 1280) {
+        const projOpacity = clamp01((scrollNorm - 0.32) / 0.58) * 0.92;
+        if (projOpacity > 0.01) {
+          const pSize = width >= 640 ? 420 : 320;
+          const pHalf = pSize * 0.5;
+          const ox = width >= 640 ? width - 112 + pHalf : width - 96 + pHalf;
+          const oy = width >= 640 ? height + 128 - pHalf : height + 112 - pHalf;
+          drawCtx.globalAlpha = projOpacity;
+          drawCtx.save();
+          drawCtx.translate(ox, oy);
+          drawCtx.rotate(simTime * CCW_RAD_PER_SEC);
+          drawCtx.drawImage(astrolabe.peripheral, -pHalf, -pHalf, pSize, pSize);
+          drawCtx.restore();
+        }
+      }
+    };
+
+    const isHighRateNeeded = () => {
+      const now = performance.now();
+      return (
+        simTime < 1.2 ||
+        activeTrailCount > 0 ||
+        activeBurstCount > 0 ||
+        activeRingCount > 0 ||
+        isTouchActive ||
+        hasPendingFx() ||
+        now - lastActivityMs < 950
+      );
+    };
+
+    const tick = (now: number, dt: number) => {
       if (disposed || document.hidden || !enteredRef.current) {
         stopLoop();
         return;
@@ -646,30 +984,9 @@ export function MagicAtmosphereCanvas({
       if (Math.abs(rawScrollNow - lastScrollY) > 0.25) {
         lastScrollY = rawScrollNow;
         lastActivityMs = now;
+        notifyFrameActivity(750);
       }
 
-      const hasActiveFx =
-        activeTrailCount > 0 ||
-        activeBurstCount > 0 ||
-        activeRingCount > 0 ||
-        isTouchActive ||
-        constellationFade > 0.01 ||
-        musicBoost > 0.05 ||
-        hasPendingFx();
-      const isActive =
-        simTime < 1.2 || hasActiveFx || now - lastActivityMs < 1200;
-      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
-
-      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
-        rafId = window.requestAnimationFrame(tick);
-        return;
-      }
-
-      const dt =
-        lastDrawTime === 0
-          ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
-      lastDrawTime = now;
       simTime += dt;
 
       const targetPtrX = pointerXRef.current.get();
@@ -681,21 +998,29 @@ export function MagicAtmosphereCanvas({
       const prevScroll = smoothScrollY;
       smoothScrollY += (rawScrollNow - smoothScrollY) * (1 - Math.exp(-6.0 * dt));
       const scrollDelta = smoothScrollY - prevScroll;
+      const scrollNorm = clamp01(smoothScrollY / Math.max(1, height));
 
+      // Music gently enriches shimmer & drift speed without forcing eternal 60fps
       const targetBoost = musicPlayingRef.current ? 1 : 0;
       musicBoost += (targetBoost - musicBoost) * (1 - Math.exp(-3.0 * dt));
       const speedMul = 1 + musicBoost * 0.35;
-      const glowMul = 1 + musicBoost * 0.32;
+      const glowMul = 1 + musicBoost * 0.28;
 
       drawCtx.globalAlpha = 1;
       drawCtx.clearRect(0, 0, width, height);
 
+      drawBackdropAtmosphere(scrollNorm);
+
       const isCompact = width < 768;
-      const activeFinePtr = enablePointerRef.current && lastPtrX > -500;
-      if (isTouchActive || activeFinePtr) {
+      // Constellations only stay illuminated while moving cursor/touch; linger briefly then fade out cleanly
+      const pointerRecentlyMoved =
+        enablePointerRef.current &&
+        lastPtrX > -500 &&
+        now - lastPointerMoveMs < CONSTELLATION_LINGER_MS;
+      if (isTouchActive || pointerRecentlyMoved) {
         constellationFade = 1;
       } else if (constellationFade > 0.01) {
-        constellationFade *= Math.exp(-8.5 * dt);
+        constellationFade *= Math.exp(-4.8 * dt);
       } else {
         constellationFade = 0;
       }
@@ -729,9 +1054,9 @@ export function MagicAtmosphereCanvas({
 
         const drawX = m.x - smoothPtrX * parallaxFactor;
         const drawY = m.y - smoothPtrY * parallaxFactor * 0.65;
-        const twinkle = 0.72 + 0.28 * Math.sin(simTime * m.twinkleSpeed + m.phase);
-        const mobileMoteBoost = isCompact ? (m.colorIdx === 2 ? 1.36 : 1.24) : 1;
-        const alpha = Math.min(0.68, m.baseAlpha * twinkle * glowMul * mobileMoteBoost);
+        const twinkle = 0.68 + 0.32 * Math.sin(simTime * m.twinkleSpeed + m.phase);
+        const mobileMoteBoost = isCompact ? (m.colorIdx === 2 ? 1.28 : 1.18) : 1;
+        const alpha = Math.min(0.84, m.baseAlpha * twinkle * glowMul * mobileMoteBoost);
 
         if (showConstellation) {
           const pdx = drawX - lastConstellationX;
@@ -761,15 +1086,14 @@ export function MagicAtmosphereCanvas({
           }
         }
 
-        drawGlowParticle(drawX, drawY, m.radius, alpha, m.colorIdx, 7.6);
+        drawGlowParticle(drawX, drawY, m.radius, alpha, m.colorIdx, 7.2);
       }
 
       drawCtx.globalAlpha = 1;
 
-      // Ultra-subtle zero-allocation constellation threads to nearest 2-3 motes around cursor or finger
       if (showConstellation && b1D < CONSTELLATION_RADIUS_SQ) {
-        const baseConstAlpha = isCompact ? 0.15 : 0.11;
-        drawCtx.lineWidth = isCompact ? 0.85 : 0.75;
+        const baseConstAlpha = isCompact ? 0.19 : 0.14;
+        drawCtx.lineWidth = isCompact ? 0.9 : 0.8;
         const t1 = 1 - Math.sqrt(b1D) / CONSTELLATION_RADIUS;
         drawCtx.strokeStyle = `rgba(216,180,254,${(t1 * t1 * baseConstAlpha * constellationFade).toFixed(3)})`;
         drawCtx.beginPath();
@@ -810,17 +1134,13 @@ export function MagicAtmosphereCanvas({
       activeBurstCount = renderPool(burstPool, dt, 2.4);
       drawCtx.globalAlpha = 1;
       activeRingCount = renderRings(dt);
-
-      rafId = window.requestAnimationFrame(tick);
     };
 
     const stopLoop = () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
+      if (unsubscribeClock) {
+        unsubscribeClock();
+        unsubscribeClock = null;
       }
-      isRunning = false;
-      lastDrawTime = 0;
       if (!enteredRef.current) {
         drawCtx.clearRect(0, 0, width, height);
       }
@@ -828,11 +1148,12 @@ export function MagicAtmosphereCanvas({
     };
 
     const startLoop = () => {
-      if (disposed || isRunning || document.hidden || !enteredRef.current) return;
-      isRunning = true;
-      lastDrawTime = 0;
+      if (disposed || unsubscribeClock || document.hidden || !enteredRef.current) return;
       wrapper.dataset.atmosphereState = "running";
-      rafId = window.requestAnimationFrame(tick);
+      unsubscribeClock = subscribeFrameClock({
+        isActive: isHighRateNeeded,
+        onTick: tick,
+      });
     };
 
     syncLoopRef.current = () => {
@@ -875,7 +1196,7 @@ export function MagicAtmosphereCanvas({
     return () => {
       disposed = true;
       syncLoopRef.current = null;
-      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      stopLoop();
       unsubscribeBurst();
       window.removeEventListener("resize", resize);
       window.removeEventListener("pointerdown", handlePointerDown);
@@ -896,7 +1217,7 @@ export function MagicAtmosphereCanvas({
       ref={wrapperRef}
       aria-hidden="true"
       data-atmosphere-state={prefersReducedMotion ? "disabled" : "idle"}
-      className="pointer-events-none fixed inset-0 z-[1]"
+      className="pointer-events-none fixed inset-0 z-0"
     >
       {!prefersReducedMotion ? (
         <canvas ref={canvasRef} className="block h-full w-full" />

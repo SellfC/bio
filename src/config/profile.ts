@@ -4,6 +4,7 @@ import brushbuddiesArt from "../assets/brushbuddies.png";
 import olruggioAtelierLanternArt from "../assets/art/olruggio-atelier-lantern.jpg";
 import brushbuddyAnimeArt from "../assets/art/brushbuddy-anime.png";
 import olruggioSittingArt from "../assets/art/olruggio-sitting-manga.png";
+import olruggioEtchingArt from "../assets/art/olruggio-etching.webp";
 import olruggioAnimeArt from "../assets/art/olruggio-anime-full.png";
 import brushbuddyCurledArt from "../assets/art/brushbuddy-curled.png";
 import brushbuddyCrawlerArt from "../assets/art/brushbuddy-crawler.png";
@@ -23,6 +24,8 @@ export const curatedArt = {
   brushbuddyAnime: brushbuddyAnimeArt,
   /** Сидящий Оругио (официальная иллюстрация тома 2) — тонкая ч/б гравировка в стеклянном фоне карточки */
   olruggioSittingManga: olruggioSittingArt,
+  /** Предварительно запечённая RGBA-гравировка Оругио (без live grayscale/invert/maskImage внутри preserve-3d) */
+  olruggioEtching: olruggioEtchingArt,
   /** Официальный цветной аниме-арт Оругио (RGBA) — альтернативный полноростовой арт */
   olruggioAnimeFull: olruggioAnimeArt,
   /** Свернувшийся кисточник (Archives 2026, RGBA) — орбитальный компаньон у кнопки GitHub */

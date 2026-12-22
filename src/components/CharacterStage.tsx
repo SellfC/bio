@@ -264,7 +264,6 @@ export function CharacterStage({
                       enablePointerFx={enableParallax}
                       swipeWind={swipeWind}
                       prefersReducedMotion={prefersReducedMotion}
-                      className="character-mask-fade"
                       onRigStateChange={setRigActive}
                     />
                   </div>

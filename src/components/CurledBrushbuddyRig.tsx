@@ -18,6 +18,7 @@ import {
   type RigBoneTransform,
   type RigDebugTuning,
 } from "../lib/rigEngine";
+import { notifyFrameActivity, subscribeFrameClock } from "../lib/frameClock";
 
 export interface CurledBrushbuddyRigProps {
   fallbackSrc: string;
@@ -40,8 +41,6 @@ export interface CurledBrushbuddyRigProps {
 const BLEED_PCT = 14;
 const CANVAS_PCT = 100 + BLEED_PCT * 2;
 const INSET_PAD = BLEED_PCT / CANVAS_PCT;
-const MIN_ACTIVE_FRAME_MS = 15.5;
-const MIN_IDLE_FRAME_MS = 32.0;
 
 /**
  * Multi-layer 60fps Canvas2D rig for the snoozing curled Brushbuddy in `ProjectsSection`.
@@ -113,6 +112,7 @@ export function CurledBrushbuddyRig({
     if (tapCount > prevTapRef.current) {
       awakeHoldRef.current = Math.max(awakeHoldRef.current, 1.6);
       pendingWakeImpulseRef.current += 1.0;
+      notifyFrameActivity(1100);
     }
     prevTapRef.current = tapCount;
   }, [tapCount, prefersReducedMotion]);
@@ -121,6 +121,9 @@ export function CurledBrushbuddyRig({
     if (prefersReducedMotion) {
       prevHoveredRef.current = isHovered;
       return;
+    }
+    if (isHovered !== prevHoveredRef.current) {
+      notifyFrameActivity(950);
     }
     if (isHovered && !prevHoveredRef.current) {
       awakeHoldRef.current = Math.max(awakeHoldRef.current, 1.6);
@@ -195,13 +198,12 @@ export function CurledBrushbuddyRig({
     ];
 
     let disposed = false;
-    let rafId = 0;
+    let unsubscribeClock: (() => void) | null = null;
     let isRunning = false;
     let isVisible = isNearViewportOnMount(container);
     let assetsLoaded = false;
     let simTime = 0;
     let crawlPhase = 0;
-    let lastDrawTime = 0;
     let smoothPtrX = 0;
     let smoothPtrY = 0;
     let awakeBlend = 0;
@@ -327,54 +329,38 @@ export function CurledBrushbuddyRig({
       !disposed && assetsLoaded && enteredRef.current && isVisible && !document.hidden;
 
     const stopLoop = () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
+      if (unsubscribeClock) {
+        unsubscribeClock();
+        unsubscribeClock = null;
       }
       isRunning = false;
-      lastDrawTime = 0;
       container.dataset.rigLoop = "paused";
     };
 
-    const tick = (now: number) => {
+    const isHighRateNeeded = () =>
+      simTime < 1.2 ||
+      pendingWakeImpulseRef.current > 0 ||
+      (awakeBlend > 0.02 && awakeBlend < 0.98);
+
+    const tick = (_now: number, dt: number) => {
       if (!shouldRun()) {
         stopLoop();
         return;
       }
 
-      const speedNow = crawlSpeedRef.current ? Math.max(0, crawlSpeedRef.current.get()) : 0;
-      const isActive =
-        simTime < 1.2 ||
-        hoveredRef.current ||
-        awakeHoldRef.current > 0 ||
-        awakeBlend > 0.02 ||
-        pendingWakeImpulseRef.current > 0 ||
-        speedNow > 0.08;
-      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
-
-      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
-        rafId = window.requestAnimationFrame(tick);
-        return;
-      }
-
-      const dt =
-        lastDrawTime === 0
-          ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
-      lastDrawTime = now;
       simTime += dt;
-
       evaluatePose(dt);
       drawFrame();
-      rafId = window.requestAnimationFrame(tick);
     };
 
     const startLoop = () => {
       if (isRunning || !shouldRun()) return;
       isRunning = true;
-      lastDrawTime = 0;
       container.dataset.rigLoop = "running";
-      rafId = window.requestAnimationFrame(tick);
+      unsubscribeClock = subscribeFrameClock({
+        isActive: isHighRateNeeded,
+        onTick: tick,
+      });
     };
 
     syncLoopRef.current = () => {

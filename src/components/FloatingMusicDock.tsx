@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { formatTrackTime, type MusicPlayerState } from "../hooks/useMusicPlayer";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { EqualizerBars } from "./EqualizerBars";
 
 export interface FloatingMusicDockProps {
   player: MusicPlayerState;
@@ -287,15 +288,7 @@ export function FloatingMusicDock({ player, visible, onDismiss }: FloatingMusicD
                   className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07040F]/82 via-[#07040F]/28 to-[#07040F]/18"
                 />
                 {isAudiblyPlaying ? (
-                  <span
-                    aria-hidden="true"
-                    data-testid="floating-music-equalizer"
-                    className="pointer-events-none absolute right-0.5 bottom-0.5 flex h-3 items-end gap-[2px] rounded bg-[#07040F]/78 px-1 py-[2px]"
-                  >
-                    <span className="eq-bar eq-bar-1" />
-                    <span className="eq-bar eq-bar-2" />
-                    <span className="eq-bar eq-bar-3" />
-                  </span>
+                  <EqualizerBars testId="floating-music-equalizer" compact />
                 ) : null}
               </div>
 

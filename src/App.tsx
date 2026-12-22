@@ -25,6 +25,7 @@ import { useFinePointer } from "./hooks/useFinePointer";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useMusicPlayer } from "./hooks/useMusicPlayer";
 import { emitMagicBurst } from "./lib/magicFxBus";
+import { subscribeFrameClock } from "./lib/frameClock";
 
 interface AppProps {
   config?: ProfileConfig;
@@ -63,10 +64,6 @@ export function App({ config = defaultProfile }: AppProps) {
   const [activeSection, setActiveSection] = useState<"profile" | "projects">("profile");
   const [playerDismissed, setPlayerDismissed] = useState<boolean>(() => readPlayerDismissed());
   const [embeddedPlayerPastTop, setEmbeddedPlayerPastTop] = useState(false);
-  const [isHeroVisible, setIsHeroVisible] = useState(true);
-  const [isDocHidden, setIsDocHidden] = useState(() =>
-    typeof document !== "undefined" ? document.hidden : false,
-  );
 
   const heroRef = useRef<HTMLElement | null>(null);
   const embeddedPlayerRef = useRef<HTMLElement | null>(null);
@@ -108,8 +105,6 @@ export function App({ config = defaultProfile }: AppProps) {
   const smoothHeroScroll = useSpring(heroScrollProgress, SCROLL_SPRING);
 
   const ambientHeroY = useTransform(smoothHeroScroll, [0, 1], [0, -72]);
-  const ambientHeroOpacity = useTransform(smoothHeroScroll, [0, 1], [1, 0.38]);
-  const ambientProjectsOpacity = useTransform(smoothHeroScroll, [0.22, 0.92], [0, 0.88]);
   const heroStageY = useTransform(smoothHeroScroll, [0, 1], [0, -28]);
   const heroStageOpacity = useTransform(smoothHeroScroll, [0.25, 0.98], [1, 0.28]);
   const sigilScrollOpacity = useTransform(smoothHeroScroll, [0.18, 0.85], [1, 0]);
@@ -183,61 +178,27 @@ export function App({ config = defaultProfile }: AppProps) {
       };
     }
 
-    // Touch/coarse-pointer ambient breathing drift + vertical scroll velocity depth (0 React state)
+    // Touch/coarse-pointer ambient breathing drift + vertical scroll velocity depth on shared frame clock (0 React state)
     if (!enableTouchAmbient || typeof window.requestAnimationFrame !== "function") {
       pointerX.set(0);
       pointerY.set(0);
       return;
     }
 
-    let disposed = false;
-    let rafId = 0;
-    let lastTs = 0;
     let simTime = 0;
-
-    const stopLoop = () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      lastTs = 0;
-    };
-
-    const tick = (now: number) => {
-      if (disposed || document.hidden) {
-        stopLoop();
-        return;
-      }
-      const dt = lastTs === 0 ? 0.016 : Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-      simTime += dt;
-
-      const vNorm = Math.max(-1, Math.min(1, scrollVelocity.get() / 1200));
-      const driftX = Math.sin(simTime * 0.42) * 0.36 + Math.sin(simTime * 0.19 + 1.3) * 0.14;
-      const driftY = Math.cos(simTime * 0.34 + 0.5) * 0.24 + vNorm * 0.55;
-      pointerX.set(Math.max(-1, Math.min(1, driftX)));
-      pointerY.set(Math.max(-1, Math.min(1, driftY)));
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    const startLoop = () => {
-      if (disposed || rafId !== 0 || document.hidden) return;
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    const handleVisibility = () => {
-      if (document.hidden) stopLoop();
-      else startLoop();
-    };
-
-    document.addEventListener("visibilitychange", handleVisibility);
-    startLoop();
+    const unsubscribeClock = subscribeFrameClock({
+      onTick: (_now, dt) => {
+        simTime += dt;
+        const vNorm = Math.max(-1, Math.min(1, scrollVelocity.get() / 1200));
+        const driftX = Math.sin(simTime * 0.42) * 0.36 + Math.sin(simTime * 0.19 + 1.3) * 0.14;
+        const driftY = Math.cos(simTime * 0.34 + 0.5) * 0.24 + vNorm * 0.55;
+        pointerX.set(Math.max(-1, Math.min(1, driftX)));
+        pointerY.set(Math.max(-1, Math.min(1, driftY)));
+      },
+    });
 
     return () => {
-      disposed = true;
-      stopLoop();
-      document.removeEventListener("visibilitychange", handleVisibility);
+      unsubscribeClock();
     };
   }, [enablePointerFx, enableTouchAmbient, entered, prefersReducedMotion, pointerX, pointerY, scrollVelocity]);
 
@@ -283,31 +244,7 @@ export function App({ config = defaultProfile }: AppProps) {
     };
   }, [releaseScrollLock]);
 
-  // Track low-frequency Hero visibility and tab visibility to pause offscreen/hidden CSS animations
-  useEffect(() => {
-    const handleVisibility = () => setIsDocHidden(document.hidden);
-    document.addEventListener("visibilitychange", handleVisibility);
 
-    const heroEl = heroRef.current;
-    let observer: IntersectionObserver | null = null;
-    if (heroEl && typeof IntersectionObserver !== "undefined") {
-      observer = new IntersectionObserver(
-        (entries) => {
-          const latest = entries[entries.length - 1];
-          if (latest) {
-            setIsHeroVisible(latest.isIntersecting);
-          }
-        },
-        { threshold: 0.01 },
-      );
-      observer.observe(heroEl);
-    }
-
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibility);
-      observer?.disconnect();
-    };
-  }, []);
 
   // Track active nav section with IntersectionObserver (respects programmatic scroll-spy lock)
   useEffect(() => {
@@ -456,61 +393,10 @@ export function App({ config = defaultProfile }: AppProps) {
           entered ? "min-h-[100dvh] overflow-x-clip" : "h-[100dvh] overflow-hidden"
         }`}
       >
-        {/* Atmospheric obsidian-amethyst background layers (scroll-linked depth on Hero -> Portfolio) */}
-        <motion.div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-0"
-          style={
-            prefersReducedMotion
-              ? {
-                  y: 0,
-                  opacity: 1,
-                  background:
-                    "radial-gradient(620px 520px at 28% 42%, rgba(139, 92, 246, 0.13) 0%, rgba(12, 7, 22, 0.25) 45%, transparent 72%), radial-gradient(540px 440px at 78% 68%, rgba(192, 132, 252, 0.08) 0%, transparent 70%)",
-                }
-              : {
-                  y: ambientHeroY,
-                  opacity: ambientHeroOpacity,
-                  background:
-                    "radial-gradient(620px 520px at 28% 42%, rgba(139, 92, 246, 0.13) 0%, rgba(12, 7, 22, 0.25) 45%, transparent 72%), radial-gradient(540px 440px at 78% 68%, rgba(192, 132, 252, 0.08) 0%, transparent 70%)",
-                }
-          }
-        />
-
-        {hasProjects ? (
-          <motion.div
-            aria-hidden="true"
-            className="pointer-events-none fixed inset-0 z-0"
-            style={
-              prefersReducedMotion
-                ? {
-                    opacity: 0.4,
-                    background:
-                      "radial-gradient(680px 480px at 76% 24%, rgba(139, 92, 246, 0.11) 0%, rgba(12, 7, 22, 0.22) 48%, transparent 74%), radial-gradient(560px 420px at 20% 78%, rgba(192, 132, 252, 0.07) 0%, transparent 70%)",
-                  }
-                : {
-                    opacity: ambientProjectsOpacity,
-                    background:
-                      "radial-gradient(680px 480px at 76% 24%, rgba(139, 92, 246, 0.11) 0%, rgba(12, 7, 22, 0.22) 48%, transparent 74%), radial-gradient(560px 420px at 20% 78%, rgba(192, 132, 252, 0.07) 0%, transparent 70%)",
-                  }
-            }
-          />
-        ) : null}
-
-        {/* Slow drifting obsidian-amethyst aurora washes (color-stops only, zero filter blur per G7) */}
+        {/* Single static obsidian-amethyst stage backdrop + pre-baked 64x64 film grain (replaces 6 stacked fixed layers) */}
         <div
           aria-hidden="true"
-          style={isDocHidden ? { animationPlayState: "paused" } : undefined}
-          className={`aurora-wash-a pointer-events-none fixed inset-0 z-0 overflow-hidden ${
-            entered && !prefersReducedMotion ? "aurora-drift-a" : ""
-          }`}
-        />
-        <div
-          aria-hidden="true"
-          style={isDocHidden ? { animationPlayState: "paused" } : undefined}
-          className={`aurora-wash-b pointer-events-none fixed inset-0 z-0 overflow-hidden ${
-            entered && !prefersReducedMotion ? "aurora-drift-b" : ""
-          }`}
+          className="obsidian-stage-backdrop pointer-events-none fixed inset-0 z-0"
         />
 
         <ArcaneSigilBackdrop
@@ -521,8 +407,7 @@ export function App({ config = defaultProfile }: AppProps) {
           scrollOpacity={sigilScrollOpacity}
           projectsArcOpacity={hasProjects ? projectsArcOpacity : undefined}
           entered={entered}
-          heroActive={entered && isHeroVisible && !isDocHidden}
-          projectsArcActive={entered && hasProjects && !isHeroVisible && !isDocHidden}
+          canvasDriven={!prefersReducedMotion}
         />
 
         <MagicAtmosphereCanvas
@@ -531,11 +416,7 @@ export function App({ config = defaultProfile }: AppProps) {
           enablePointerFx={enablePointerFx}
           isMusicPlaying={music.isPlaying && !music.isStandby}
           entered={entered}
-        />
-
-        <div
-          aria-hidden="true"
-          className="grain-overlay pointer-events-none fixed inset-0 z-0"
+          hasProjects={hasProjects}
         />
 
         {/* Click-to-enter curtain */}
