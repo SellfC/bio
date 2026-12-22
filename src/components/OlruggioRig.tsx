@@ -34,6 +34,7 @@ export interface OlruggioRigProps {
   pointerX: MotionValue<number>;
   pointerY: MotionValue<number>;
   enablePointerFx: boolean;
+  swipeWind?: MotionValue<number>;
   prefersReducedMotion: boolean;
   className?: string;
   onRigStateChange?: (active: boolean) => void;
@@ -343,6 +344,7 @@ export function OlruggioRig({
   pointerX,
   pointerY,
   enablePointerFx,
+  swipeWind,
   prefersReducedMotion,
   className = "",
   onRigStateChange,
@@ -383,6 +385,7 @@ export function OlruggioRig({
   const enablePointerRef = useRef(enablePointerFx);
   const pointerXRef = useRef(pointerX);
   const pointerYRef = useRef(pointerY);
+  const swipeWindRef = useRef(swipeWind);
   const gustRef = useRef(0);
   const pendingGustImpulseRef = useRef(0);
   const prevEngagedRef = useRef(isEngaged);
@@ -396,6 +399,7 @@ export function OlruggioRig({
   enablePointerRef.current = enablePointerFx;
   pointerXRef.current = pointerX;
   pointerYRef.current = pointerY;
+  swipeWindRef.current = swipeWind;
 
   useEffect(() => {
     syncLoopRef.current?.();
@@ -584,6 +588,9 @@ export function OlruggioRig({
     let smoothEngage = 0;
     let prevHeadVel = 0;
     let blinkOpacity = 0;
+    let smoothSwipeWind = 0;
+    let prevSwipeWind = 0;
+    let effectiveGust = 0;
 
     const uploadPremultipliedTexture = (
       unit: number,
@@ -645,12 +652,22 @@ export function OlruggioRig({
         headSpring.impulse(-strength * 1.0 * phys);
       }
 
+      const rawWind = swipeWindRef.current ? swipeWindRef.current.get() : 0;
+      smoothSwipeWind += (rawWind - smoothSwipeWind) * (1 - Math.exp(-7.0 * dt));
+      if (rawWind - prevSwipeWind > 0.28) {
+        hairSpring.impulse(0.45 * phys);
+        cloakSpring.impulse(-0.42 * phys);
+        armRightSpring.impulse(0.32 * phys);
+      }
+      prevSwipeWind = rawWind;
+
       const gust = gustRef.current;
       if (gustRef.current > 0.001) {
         gustRef.current *= Math.exp(-2.3 * dt);
       } else {
         gustRef.current = 0;
       }
+      effectiveGust = Math.min(1.6, gust + smoothSwipeWind * 0.65);
 
       // 0. Grounded lower robe / shoes
       const legsTr = transforms["00_legs"];
@@ -671,7 +688,7 @@ export function OlruggioRig({
       // 2. Rigid head look-at tilt & gentle nod on engage/click
       const headTarget =
         (smoothPtrX * 0.056 - smoothPtrY * 0.022 + Math.sin(simTime * 1.05 + 0.4) * 0.011) * phys +
-        gust * 0.028 * Math.sin(simTime * 5.6);
+        effectiveGust * 0.028 * Math.sin(simTime * 5.6);
       const headAngle = headSpring.step(dt, headTarget, -ptrVelX * 0.05 * phys);
       const headTr = transforms["02_head"];
       resetBoneTransform(headTr);
@@ -685,7 +702,7 @@ export function OlruggioRig({
       const hairTarget =
         (Math.sin(simTime * 2.05) * 0.024 +
           Math.sin(simTime * 3.4 + 1.1) * 0.010 +
-          gust * 0.072 * Math.sin(simTime * 5.8)) *
+          effectiveGust * 0.072 * Math.sin(simTime * 5.8)) *
           (1 + smoothEngage * 0.25) *
           phys;
       const hairTr = transforms["03_hair"];
@@ -696,7 +713,7 @@ export function OlruggioRig({
       const armLTarget =
         (Math.sin(simTime * 1.55 - 0.5) * 0.016 +
           0.010 * breath +
-          gust * 0.032 * Math.sin(simTime * 4.8)) *
+          effectiveGust * 0.032 * Math.sin(simTime * 4.8)) *
         phys;
       const armLTr = transforms["04_arm_l"];
       resetBoneTransform(armLTr);
@@ -708,7 +725,7 @@ export function OlruggioRig({
         (Math.sin(simTime * 1.4 - 1.1) * 0.028 +
           Math.sin(simTime * 2.5 + 0.9) * 0.012 +
           smoothPtrX * 0.020 +
-          gust * 0.070 * Math.sin(simTime * 4.9)) *
+          effectiveGust * 0.070 * Math.sin(simTime * 4.9)) *
         (1 + smoothEngage * 0.26) *
         phys;
       const armRTr = transforms["05_arm_r"];
@@ -721,7 +738,7 @@ export function OlruggioRig({
         (Math.sin(simTime * 1.45 - 0.8) * 0.034 +
           Math.sin(simTime * 2.65 + 0.5) * 0.014 -
           smoothPtrX * 0.026 +
-          gust * 0.082 * Math.sin(simTime * 4.4)) *
+          effectiveGust * 0.082 * Math.sin(simTime * 4.4)) *
         (1 + smoothEngage * 0.24) *
         phys;
       const cloakTr = transforms["06_cloak"];
@@ -771,7 +788,7 @@ export function OlruggioRig({
       ctx.uniform4fv(uBoneRow0Loc, row0Buf);
       ctx.uniform4fv(uBoneRow1Loc, row1Buf);
       ctx.uniform1f(uTimeLoc, simTime);
-      ctx.uniform1f(uGustLoc, gustRef.current);
+      ctx.uniform1f(uGustLoc, effectiveGust);
       ctx.uniform1f(uEngageLoc, smoothEngage);
       ctx.uniform1f(uPhysicsLoc, debugTuningRef.current.physicsScale);
       ctx.uniform1i(uSpriteLoc, 0);

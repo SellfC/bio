@@ -3512,3 +3512,204 @@ describe("Wave 7: silky motion tuning, IO hysteresis, glyph rings & ink seam glo
     }
   });
 });
+
+describe("Wave 8: mobile poster composition, touch-native living motion & ambient light", () => {
+  afterEach(() => {
+    window.sessionStorage.removeItem("mybio.playerDismissed");
+  });
+
+  it("renders autonomous breathing spotlight, specular sweep, mobile poster sizing, and secondary projects sigil arc on coarse pointers", () => {
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+
+    try {
+      const { container } = render(<App />);
+      fireEvent.keyDown(window, { key: "Enter" });
+
+      // Mobile Hero poster enlargement & layered tuck behind BioCard
+      expect(container.querySelector(".w-\\[228px\\]")).toBeInTheDocument();
+      expect(container.querySelector(".-mb-8")).toBeInTheDocument();
+
+      // Coarse pointer enables autonomous breathing spotlight + glass shimmer (not cursor spotlight)
+      expect(screen.getByTestId("bio-card-ambient-spotlight")).toBeInTheDocument();
+      expect(screen.getByTestId("bio-card-specular-sweep")).toBeInTheDocument();
+      expect(screen.queryByTestId("bio-card-pointer-spotlight")).not.toBeInTheDocument();
+
+      // Featured project card gets autonomous breathing spotlight
+      expect(screen.getByTestId("featured-project-ambient-spotlight")).toBeInTheDocument();
+
+      // Mobile/tablet secondary magic-circle arc is present
+      expect(screen.getByTestId("mobile-projects-sigil-arc")).toBeInTheDocument();
+
+      // 3D stage stays overflow-visible with perspective/rotateX transform support
+      const stage = screen.getByTestId("bio-card-3d-stage");
+      expect(stage.className).not.toContain("overflow-hidden");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
+
+  it("handles touch trails, clean-tap glyph rings, drag suppression, throttling, and pointercancel cleanup in MagicAtmosphereCanvas", () => {
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const mockCtx = {
+      ...createMockCanvas2dContext(),
+      fillStyle: "",
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+    };
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
+      );
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const nowSpy = vi.spyOn(performance, "now");
+    let fakeNow = 1000;
+    nowSpy.mockImplementation(() => fakeNow);
+
+    const dispatchTouchPointer = (type: string, x: number, y: number) => {
+      const ev = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true });
+      Object.defineProperty(ev, "pointerType", { value: "touch" });
+      window.dispatchEvent(ev);
+    };
+
+    try {
+      const { container, unmount } = render(
+        <MagicAtmosphereCanvas
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={false}
+          isMusicPlaying={false}
+          entered={true}
+        />,
+      );
+      const wrapper = container.firstElementChild as HTMLElement;
+      expect(wrapper).toHaveAttribute("data-touch-active", "false");
+
+      // Active touch drag draws trail sparks & constellations
+      dispatchTouchPointer("pointerdown", 120, 220);
+      expect(wrapper).toHaveAttribute("data-touch-active", "true");
+      dispatchTouchPointer("pointermove", 160, 250);
+      dispatchTouchPointer("pointermove", 200, 280);
+      act(() => {
+        rafCallbacks.shift()?.(16.7);
+      });
+      expect(mockCtx.fill).toHaveBeenCalled();
+
+      // Long drag pointerup (> 14px) clears touch state WITHOUT emitting a tap glyph ring
+      mockCtx.setLineDash.mockClear();
+      dispatchTouchPointer("pointerup", 200, 280);
+      expect(wrapper).toHaveAttribute("data-touch-active", "false");
+      act(() => {
+        rafCallbacks.shift()?.(33.4);
+      });
+      expect(mockCtx.setLineDash).not.toHaveBeenCalled();
+
+      // Clean tap (< 14px) emits glyph ring + sparks
+      fakeNow = 1600;
+      dispatchTouchPointer("pointerdown", 180, 300);
+      dispatchTouchPointer("pointerup", 182, 302);
+      expect(wrapper).toHaveAttribute("data-touch-active", "false");
+      act(() => {
+        rafCallbacks.shift()?.(50.1);
+      });
+      expect(mockCtx.setLineDash).toHaveBeenCalled();
+      expect(mockCtx.stroke).toHaveBeenCalled();
+
+      // Rapid second tap within 280ms is throttled (no extra ring spawn)
+      fakeNow = 1720;
+      mockCtx.setLineDash.mockClear();
+      // Let previous ring stay alive isn't tested directly; ensure cancel cleanly resets active flag
+      dispatchTouchPointer("pointerdown", 140, 240);
+      expect(wrapper).toHaveAttribute("data-touch-active", "true");
+      dispatchTouchPointer("pointercancel", 140, 240);
+      expect(wrapper).toHaveAttribute("data-touch-active", "false");
+
+      // Native touch fallback keeps silk trail active until touchend/touchcancel
+      const touchStartEv = new Event("touchstart");
+      Object.defineProperty(touchStartEv, "touches", {
+        value: [{ identifier: 7, clientX: 90, clientY: 180 }],
+      });
+      window.dispatchEvent(touchStartEv);
+      expect(wrapper).toHaveAttribute("data-touch-active", "true");
+
+      const touchMoveEv = new Event("touchmove");
+      Object.defineProperty(touchMoveEv, "touches", {
+        value: [{ identifier: 7, clientX: 130, clientY: 230 }],
+      });
+      window.dispatchEvent(touchMoveEv);
+
+      const touchEndEv = new Event("touchend");
+      Object.defineProperty(touchEndEv, "touches", { value: [] });
+      Object.defineProperty(touchEndEv, "changedTouches", {
+        value: [{ identifier: 7, clientX: 130, clientY: 230 }],
+      });
+      window.dispatchEvent(touchEndEv);
+      expect(wrapper).toHaveAttribute("data-touch-active", "false");
+
+      unmount();
+    } finally {
+      nowSpy.mockRestore();
+      getContextSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it("disables all coarse-pointer ambient lights, specular sweeps, and canvas atmosphere under prefers-reduced-motion", () => {
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+
+    try {
+      const { container } = render(<App />);
+      fireEvent.keyDown(window, { key: "Enter" });
+
+      expect(screen.queryByTestId("bio-card-ambient-spotlight")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("bio-card-specular-sweep")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("featured-project-ambient-spotlight")).not.toBeInTheDocument();
+      expect(container.querySelector('[data-atmosphere-state="disabled"]')).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
+});

@@ -50,13 +50,15 @@ interface GlyphRing {
 }
 
 const MAX_AMBIENT = 48;
-const MOBILE_AMBIENT = 24;
+const MOBILE_AMBIENT = 34;
 const TRAIL_POOL_SIZE = 36;
 const BURST_POOL_SIZE = 48;
 const RING_POOL_SIZE = 10;
 const CONSTELLATION_RADIUS = 145;
 const CONSTELLATION_RADIUS_SQ = CONSTELLATION_RADIUS * CONSTELLATION_RADIUS;
 const CONSTELLATION_CHORD_SQ = 115 * 115;
+const TAP_MAX_DRAG_PX = 14;
+const TAP_THROTTLE_MS = 280;
 const RUNE_DASH = [4, 7];
 const EMPTY_DASH: number[] = [];
 
@@ -218,7 +220,7 @@ export function MagicAtmosphereCanvas({
     let ringHead = 0;
     let burstSeed = 1;
 
-    const spawnTrail = (x: number, y: number, vx: number, vy: number) => {
+    const spawnTrail = (x: number, y: number, vx: number, vy: number, isTouch = false) => {
       const p = trailPool[trailHead];
       trailHead = (trailHead + 1) % TRAIL_POOL_SIZE;
       p.active = true;
@@ -227,10 +229,10 @@ export function MagicAtmosphereCanvas({
       p.vx = vx * 0.14 + (Math.random() - 0.5) * 14;
       p.vy = vy * 0.14 - 8 - Math.random() * 14;
       p.life = 0;
-      p.maxLife = 0.48 + Math.random() * 0.34;
-      p.radius = 1.0 + Math.random() * 1.3;
-      p.alpha = 0.32 + Math.random() * 0.08;
-      p.colorIdx = Math.random() < 0.22 ? 2 : Math.random() < 0.5 ? 0 : 1;
+      p.maxLife = (isTouch ? 0.56 : 0.48) + Math.random() * 0.34;
+      p.radius = (isTouch ? 1.25 : 1.0) + Math.random() * 1.3;
+      p.alpha = (isTouch ? 0.44 : 0.32) + Math.random() * 0.08;
+      p.colorIdx = Math.random() < (isTouch ? 0.32 : 0.22) ? 2 : Math.random() < 0.5 ? 0 : 1;
     };
 
     const spawnBurst = (x: number, y: number, palette: MagicBurstPalette | undefined, count: number) => {
@@ -267,7 +269,9 @@ export function MagicAtmosphereCanvas({
       r.colorIdx = palette === "lantern" ? 2 : palette === "amethyst" ? 0 : burstSeed % 3 === 0 ? 2 : 0;
     };
 
+    let lastExternalBurstMs = -1000;
     const unsubscribeBurst = subscribeMagicBurst((event) => {
+      lastExternalBurstMs = performance.now();
       const count = event.count ?? 12;
       spawnBurst(event.x, event.y, event.palette, count);
       if (event.ring ?? count >= 6) {
@@ -278,24 +282,188 @@ export function MagicAtmosphereCanvas({
     let lastPtrX = -999;
     let lastPtrY = -999;
     let trailAccum = 0;
+    let pointerTouchActive = false;
+    let nativeTouchActive = false;
+    let activeTouchId: number | null = null;
+    let isTouchActive = false;
+    let touchDownX = 0;
+    let touchDownY = 0;
+    let touchLastX = 0;
+    let touchLastY = 0;
+    let touchMovedPx = 0;
+    let lastTapBurstMs = -1000;
+    let lastConstellationX = -999;
+    let lastConstellationY = -999;
+    let constellationFade = 0;
+    wrapper.dataset.touchActive = "false";
+
+    const syncTouchState = () => {
+      isTouchActive = pointerTouchActive || nativeTouchActive;
+      wrapper.dataset.touchActive = isTouchActive ? "true" : "false";
+    };
+
+    const isInteractiveTarget = (target: EventTarget | null) =>
+      target instanceof Element && Boolean(target.closest("button, a, input, [role='button']"));
+
+    const maybeEmitTapBurst = (x: number, y: number, target: EventTarget | null) => {
+      if (!enteredRef.current || touchMovedPx >= TAP_MAX_DRAG_PX) return;
+      if (isInteractiveTarget(target)) return;
+      const now = performance.now();
+      if (now - lastTapBurstMs < TAP_THROTTLE_MS) return;
+      if (now - lastExternalBurstMs < 90) return;
+      lastTapBurstMs = now;
+      spawnBurst(x, y, "mixed", 7);
+      spawnRing(x, y, "mixed");
+    };
+
+    const beginTouchAt = (x: number, y: number) => {
+      touchDownX = x;
+      touchDownY = y;
+      touchLastX = x;
+      touchLastY = y;
+      touchMovedPx = 0;
+      trailAccum = 0;
+      lastConstellationX = x;
+      lastConstellationY = y;
+      constellationFade = 1;
+    };
+
+    const moveTouchTo = (x: number, y: number) => {
+      const dx = x - touchLastX;
+      const dy = y - touchLastY;
+      touchLastX = x;
+      touchLastY = y;
+      const step = Math.hypot(dx, dy);
+      touchMovedPx += step;
+      lastConstellationX = x;
+      lastConstellationY = y;
+      constellationFade = 1;
+      trailAccum += step;
+      if (trailAccum >= 18) {
+        trailAccum = 0;
+        spawnTrail(x, y, dx * 3.2, dy * 3.2, true);
+      }
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== "touch" || !enteredRef.current) return;
+      pointerTouchActive = true;
+      syncTouchState();
+      beginTouchAt(event.clientX, event.clientY);
+    };
+
     const handlePointerMove = (event: PointerEvent) => {
-      if (!enablePointerRef.current || !enteredRef.current || event.pointerType === "touch") {
+      if (!enteredRef.current) return;
+      if (event.pointerType === "touch") {
+        if (!pointerTouchActive) {
+          pointerTouchActive = true;
+          syncTouchState();
+          beginTouchAt(event.clientX, event.clientY);
+          return;
+        }
+        moveTouchTo(event.clientX, event.clientY);
         return;
       }
+
+      if (!enablePointerRef.current) return;
       if (lastPtrX < -500) {
         lastPtrX = event.clientX;
         lastPtrY = event.clientY;
+        lastConstellationX = event.clientX;
+        lastConstellationY = event.clientY;
+        constellationFade = 1;
         return;
       }
       const dx = event.clientX - lastPtrX;
       const dy = event.clientY - lastPtrY;
       lastPtrX = event.clientX;
       lastPtrY = event.clientY;
+      lastConstellationX = event.clientX;
+      lastConstellationY = event.clientY;
+      constellationFade = 1;
       trailAccum += Math.hypot(dx, dy);
       if (trailAccum >= 24) {
         trailAccum = 0;
-        spawnTrail(event.clientX, event.clientY, dx * 4, dy * 4);
+        spawnTrail(event.clientX, event.clientY, dx * 4, dy * 4, false);
       }
+    };
+
+    const handlePointerUp = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") return;
+      if (pointerTouchActive) {
+        const upX = Number.isFinite(event.clientX) ? event.clientX : touchLastX;
+        const upY = Number.isFinite(event.clientY) ? event.clientY : touchLastY;
+        touchMovedPx = Math.max(touchMovedPx, Math.hypot(upX - touchDownX, upY - touchDownY));
+        maybeEmitTapBurst(upX, upY, event.target);
+      }
+      pointerTouchActive = false;
+      nativeTouchActive = false;
+      activeTouchId = null;
+      lastPtrX = -999;
+      trailAccum = 0;
+      syncTouchState();
+    };
+
+    const handlePointerCancel = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") return;
+      pointerTouchActive = false;
+      lastPtrX = -999;
+      trailAccum = 0;
+      syncTouchState();
+    };
+
+    const findActiveTouch = (list: TouchList): Touch | null => {
+      if (list.length === 0) return null;
+      if (activeTouchId !== null) {
+        for (let i = 0; i < list.length; i++) {
+          if (list[i].identifier === activeTouchId) return list[i];
+        }
+      }
+      return list[0];
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      if (!enteredRef.current || event.touches.length === 0) return;
+      const touch = event.touches[0];
+      nativeTouchActive = true;
+      activeTouchId = touch.identifier;
+      if (!pointerTouchActive) {
+        beginTouchAt(touch.clientX, touch.clientY);
+      }
+      syncTouchState();
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      if (!enteredRef.current || !nativeTouchActive || pointerTouchActive) return;
+      const touch = findActiveTouch(event.touches);
+      if (!touch) return;
+      moveTouchTo(touch.clientX, touch.clientY);
+    };
+
+    const handleTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length > 0) return;
+      if (nativeTouchActive && !pointerTouchActive) {
+        const ended = event.changedTouches[0];
+        const endX = ended ? ended.clientX : touchLastX;
+        const endY = ended ? ended.clientY : touchLastY;
+        touchMovedPx = Math.max(touchMovedPx, Math.hypot(endX - touchDownX, endY - touchDownY));
+        maybeEmitTapBurst(endX, endY, event.target);
+      }
+      nativeTouchActive = false;
+      activeTouchId = null;
+      lastPtrX = -999;
+      trailAccum = 0;
+      syncTouchState();
+    };
+
+    const handleTouchCancel = (event: TouchEvent) => {
+      if (event.touches.length > 0) return;
+      nativeTouchActive = false;
+      pointerTouchActive = false;
+      activeTouchId = null;
+      lastPtrX = -999;
+      trailAccum = 0;
+      syncTouchState();
     };
 
     const handlePointerLeave = () => {
@@ -394,8 +562,8 @@ export function MagicAtmosphereCanvas({
       lastTime = now;
       simTime += dt;
 
-      const targetPtrX = enablePointerRef.current ? pointerXRef.current.get() : 0;
-      const targetPtrY = enablePointerRef.current ? pointerYRef.current.get() : 0;
+      const targetPtrX = pointerXRef.current.get();
+      const targetPtrY = pointerYRef.current.get();
       const ease = 1 - Math.exp(-4.5 * dt);
       smoothPtrX += (targetPtrX - smoothPtrX) * ease;
       smoothPtrY += (targetPtrY - smoothPtrY) * ease;
@@ -412,7 +580,16 @@ export function MagicAtmosphereCanvas({
 
       drawCtx.clearRect(0, 0, width, height);
 
-      const showConstellation = enablePointerRef.current && lastPtrX > -500;
+      const isCompact = width < 768;
+      const activeFinePtr = enablePointerRef.current && lastPtrX > -500;
+      if (isTouchActive || activeFinePtr) {
+        constellationFade = 1;
+      } else if (constellationFade > 0.01) {
+        constellationFade *= Math.exp(-8.5 * dt);
+      } else {
+        constellationFade = 0;
+      }
+      const showConstellation = constellationFade > 0.01 && lastConstellationX > -500;
       let b1D = CONSTELLATION_RADIUS_SQ;
       let b2D = CONSTELLATION_RADIUS_SQ;
       let b3D = CONSTELLATION_RADIUS_SQ;
@@ -423,7 +600,7 @@ export function MagicAtmosphereCanvas({
       let b3X = 0;
       let b3Y = 0;
 
-      const count = width < 768 ? MOBILE_AMBIENT : MAX_AMBIENT;
+      const count = isCompact ? MOBILE_AMBIENT : MAX_AMBIENT;
       for (let i = 0; i < count; i++) {
         const m = ambientPool[i];
         const parallaxFactor = m.depth === 0 ? 8 : m.depth === 1 ? 16 : 26;
@@ -443,12 +620,13 @@ export function MagicAtmosphereCanvas({
         const drawX = m.x - smoothPtrX * parallaxFactor;
         const drawY = m.y - smoothPtrY * parallaxFactor * 0.65;
         const twinkle = 0.72 + 0.28 * Math.sin(simTime * m.twinkleSpeed + m.phase);
-        const alpha = Math.min(0.55, m.baseAlpha * twinkle * glowMul);
+        const mobileMoteBoost = isCompact ? (m.colorIdx === 2 ? 1.36 : 1.24) : 1;
+        const alpha = Math.min(0.66, m.baseAlpha * twinkle * glowMul * mobileMoteBoost);
         const prefix = COLOR_PREFIXES[m.colorIdx];
 
         if (showConstellation) {
-          const pdx = drawX - lastPtrX;
-          const pdy = drawY - lastPtrY;
+          const pdx = drawX - lastConstellationX;
+          const pdy = drawY - lastConstellationY;
           const distSq = pdx * pdx + pdy * pdy;
           if (distSq < b1D) {
             b3D = b2D;
@@ -486,28 +664,29 @@ export function MagicAtmosphereCanvas({
         drawCtx.fill();
       }
 
-      // Ultra-subtle zero-allocation constellation threads to nearest 2-3 motes near fine pointer
+      // Ultra-subtle zero-allocation constellation threads to nearest 2-3 motes around cursor or finger
       if (showConstellation && b1D < CONSTELLATION_RADIUS_SQ) {
-        drawCtx.lineWidth = 0.75;
+        const baseConstAlpha = isCompact ? 0.15 : 0.11;
+        drawCtx.lineWidth = isCompact ? 0.85 : 0.75;
         const t1 = 1 - Math.sqrt(b1D) / CONSTELLATION_RADIUS;
-        drawCtx.strokeStyle = `rgba(216,180,254,${(t1 * t1 * 0.11).toFixed(3)})`;
+        drawCtx.strokeStyle = `rgba(216,180,254,${(t1 * t1 * baseConstAlpha * constellationFade).toFixed(3)})`;
         drawCtx.beginPath();
-        drawCtx.moveTo(lastPtrX, lastPtrY);
+        drawCtx.moveTo(lastConstellationX, lastConstellationY);
         drawCtx.lineTo(b1X, b1Y);
         drawCtx.stroke();
 
         if (b2D < CONSTELLATION_RADIUS_SQ) {
           const t2 = 1 - Math.sqrt(b2D) / CONSTELLATION_RADIUS;
-          drawCtx.strokeStyle = `rgba(216,180,254,${(t2 * t2 * 0.095).toFixed(3)})`;
+          drawCtx.strokeStyle = `rgba(216,180,254,${(t2 * t2 * (baseConstAlpha * 0.86) * constellationFade).toFixed(3)})`;
           drawCtx.beginPath();
-          drawCtx.moveTo(lastPtrX, lastPtrY);
+          drawCtx.moveTo(lastConstellationX, lastConstellationY);
           drawCtx.lineTo(b2X, b2Y);
           drawCtx.stroke();
 
           const cdx = b1X - b2X;
           const cdy = b1Y - b2Y;
           if (cdx * cdx + cdy * cdy < CONSTELLATION_CHORD_SQ) {
-            drawCtx.strokeStyle = `rgba(192,132,252,${(Math.min(t1, t2) * 0.08).toFixed(3)})`;
+            drawCtx.strokeStyle = `rgba(192,132,252,${(Math.min(t1, t2) * (baseConstAlpha * 0.74) * constellationFade).toFixed(3)})`;
             drawCtx.beginPath();
             drawCtx.moveTo(b1X, b1Y);
             drawCtx.lineTo(b2X, b2Y);
@@ -517,9 +696,9 @@ export function MagicAtmosphereCanvas({
 
         if (b3D < CONSTELLATION_RADIUS_SQ) {
           const t3 = 1 - Math.sqrt(b3D) / CONSTELLATION_RADIUS;
-          drawCtx.strokeStyle = `rgba(192,132,252,${(t3 * t3 * 0.08).toFixed(3)})`;
+          drawCtx.strokeStyle = `rgba(192,132,252,${(t3 * t3 * (baseConstAlpha * 0.74) * constellationFade).toFixed(3)})`;
           drawCtx.beginPath();
-          drawCtx.moveTo(lastPtrX, lastPtrY);
+          drawCtx.moveTo(lastConstellationX, lastConstellationY);
           drawCtx.lineTo(b3X, b3Y);
           drawCtx.stroke();
         }
@@ -559,12 +738,28 @@ export function MagicAtmosphereCanvas({
     };
 
     const handleVisibilityChange = () => {
-      if (document.hidden) stopLoop();
-      else startLoop();
+      if (document.hidden) {
+        pointerTouchActive = false;
+        nativeTouchActive = false;
+        activeTouchId = null;
+        lastPtrX = -999;
+        constellationFade = 0;
+        syncTouchState();
+        stopLoop();
+      } else {
+        startLoop();
+      }
     };
 
     window.addEventListener("resize", resize);
+    window.addEventListener("pointerdown", handlePointerDown, { passive: true });
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("pointerup", handlePointerUp, { passive: true });
+    window.addEventListener("pointercancel", handlePointerCancel, { passive: true });
+    window.addEventListener("touchstart", handleTouchStart, { passive: true });
+    window.addEventListener("touchmove", handleTouchMove, { passive: true });
+    window.addEventListener("touchend", handleTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", handleTouchCancel, { passive: true });
     document.addEventListener("pointerleave", handlePointerLeave);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
@@ -580,7 +775,14 @@ export function MagicAtmosphereCanvas({
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
       unsubscribeBurst();
       window.removeEventListener("resize", resize);
+      window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
+      window.removeEventListener("touchstart", handleTouchStart);
+      window.removeEventListener("touchmove", handleTouchMove);
+      window.removeEventListener("touchend", handleTouchEnd);
+      window.removeEventListener("touchcancel", handleTouchCancel);
       document.removeEventListener("pointerleave", handlePointerLeave);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };

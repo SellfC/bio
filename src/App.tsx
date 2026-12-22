@@ -7,6 +7,7 @@ import {
   useScroll,
   useSpring,
   useTransform,
+  useVelocity,
 } from "framer-motion";
 import { ArrowDown, Music } from "lucide-react";
 import { Toaster } from "sonner";
@@ -76,7 +77,10 @@ export function App({ config = defaultProfile }: AppProps) {
   const isFinePointer = useFinePointer();
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const enablePointerFx = isFinePointer && !prefersReducedMotion;
+  const enableTouchAmbient = !isFinePointer && !prefersReducedMotion;
+  const enableSceneParallax = !prefersReducedMotion;
   const hasProjects = config.projects.length > 0;
+  const isDockVisible = entered && !playerDismissed && embeddedPlayerPastTop;
 
   const music = useMusicPlayer(config.playlist);
   const { startOnEnter, pause: pauseMusic } = music;
@@ -86,6 +90,13 @@ export function App({ config = defaultProfile }: AppProps) {
   const pointerY = useMotionValue(0);
 
   // Scroll-driven compositor-only atmosphere & hero handoff (zero useState in scroll, zero CSS scale on WebGL ancestors)
+  const { scrollY } = useScroll();
+  const scrollVelocity = useVelocity(scrollY);
+  const rawScrollTiltX = useTransform(scrollVelocity, [-1500, 1500], [2.2, -2.2]);
+  const scrollTiltX = useSpring(rawScrollTiltX, { stiffness: 120, damping: 24, mass: 0.78 });
+  const rawSwipeWind = useTransform(scrollVelocity, (v) => Math.min(1, Math.abs(v) / 850));
+  const swipeWind = useSpring(rawSwipeWind, { stiffness: 110, damping: 22, mass: 0.75 });
+
   const { scrollYProgress: heroScrollProgress } = useScroll({
     target: heroRef,
     offset: ["start start", "end start"],
@@ -98,6 +109,7 @@ export function App({ config = defaultProfile }: AppProps) {
   const heroStageY = useTransform(smoothHeroScroll, [0, 1], [0, -28]);
   const heroStageOpacity = useTransform(smoothHeroScroll, [0.25, 0.98], [1, 0.28]);
   const sigilScrollOpacity = useTransform(smoothHeroScroll, [0.18, 0.85], [1, 0]);
+  const projectsArcOpacity = useTransform(smoothHeroScroll, [0.32, 0.9], [0, 0.92]);
   const scrollCueOpacity = useTransform(smoothHeroScroll, [0, 0.24], [1, 0]);
   const scrollCueY = useTransform(smoothHeroScroll, [0, 0.24], [0, -10]);
   const seamScaleX = useTransform(smoothHeroScroll, [0.06, 0.72], [0.32, 1]);
@@ -138,33 +150,92 @@ export function App({ config = defaultProfile }: AppProps) {
   }, [entered]);
 
   useEffect(() => {
-    if (!enablePointerFx || !entered) {
+    if (!entered || prefersReducedMotion) {
       pointerX.set(0);
       pointerY.set(0);
       return;
     }
 
-    const handlePointerMove = (event: PointerEvent) => {
-      if (event.pointerType === "touch") return;
-      const w = window.innerWidth || 1;
-      const h = window.innerHeight || 1;
-      pointerX.set((event.clientX / w) * 2 - 1);
-      pointerY.set((event.clientY / h) * 2 - 1);
-    };
+    if (enablePointerFx) {
+      const handlePointerMove = (event: PointerEvent) => {
+        if (event.pointerType === "touch") return;
+        const w = window.innerWidth || 1;
+        const h = window.innerHeight || 1;
+        pointerX.set((event.clientX / w) * 2 - 1);
+        pointerY.set((event.clientY / h) * 2 - 1);
+      };
 
-    const handlePointerLeave = () => {
+      const handlePointerLeave = () => {
+        pointerX.set(0);
+        pointerY.set(0);
+      };
+
+      window.addEventListener("pointermove", handlePointerMove, { passive: true });
+      document.addEventListener("pointerleave", handlePointerLeave);
+
+      return () => {
+        window.removeEventListener("pointermove", handlePointerMove);
+        document.removeEventListener("pointerleave", handlePointerLeave);
+      };
+    }
+
+    // Touch/coarse-pointer ambient breathing drift + vertical scroll velocity depth (0 React state)
+    if (!enableTouchAmbient || typeof window.requestAnimationFrame !== "function") {
       pointerX.set(0);
       pointerY.set(0);
+      return;
+    }
+
+    let disposed = false;
+    let rafId = 0;
+    let lastTs = 0;
+    let simTime = 0;
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      lastTs = 0;
     };
 
-    window.addEventListener("pointermove", handlePointerMove, { passive: true });
-    document.addEventListener("pointerleave", handlePointerLeave);
+    const tick = (now: number) => {
+      if (disposed || document.hidden) {
+        stopLoop();
+        return;
+      }
+      const dt = lastTs === 0 ? 0.016 : Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      simTime += dt;
+
+      const vNorm = Math.max(-1, Math.min(1, scrollVelocity.get() / 1200));
+      const driftX = Math.sin(simTime * 0.42) * 0.36 + Math.sin(simTime * 0.19 + 1.3) * 0.14;
+      const driftY = Math.cos(simTime * 0.34 + 0.5) * 0.24 + vNorm * 0.55;
+      pointerX.set(Math.max(-1, Math.min(1, driftX)));
+      pointerY.set(Math.max(-1, Math.min(1, driftY)));
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const startLoop = () => {
+      if (disposed || rafId !== 0 || document.hidden) return;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    startLoop();
 
     return () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      document.removeEventListener("pointerleave", handlePointerLeave);
+      disposed = true;
+      stopLoop();
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [enablePointerFx, entered, pointerX, pointerY]);
+  }, [enablePointerFx, enableTouchAmbient, entered, prefersReducedMotion, pointerX, pointerY, scrollVelocity]);
 
   const releaseScrollLock = useCallback(() => {
     programmaticTargetRef.current = null;
@@ -399,31 +470,24 @@ export function App({ config = defaultProfile }: AppProps) {
         {/* Slow drifting obsidian-amethyst aurora washes (color-stops only, zero filter blur per G7) */}
         <div
           aria-hidden="true"
-          className={`pointer-events-none fixed inset-0 z-0 overflow-hidden ${
+          className={`aurora-wash-a pointer-events-none fixed inset-0 z-0 overflow-hidden ${
             entered && !prefersReducedMotion ? "aurora-drift-a" : ""
           }`}
-          style={{
-            background:
-              "radial-gradient(54% 46% at 18% 24%, rgba(139, 92, 246, 0.12) 0%, rgba(76, 29, 149, 0.05) 42%, transparent 74%), radial-gradient(40% 38% at 84% 76%, rgba(192, 132, 252, 0.08) 0%, transparent 70%)",
-          }}
         />
         <div
           aria-hidden="true"
-          className={`pointer-events-none fixed inset-0 z-0 overflow-hidden ${
+          className={`aurora-wash-b pointer-events-none fixed inset-0 z-0 overflow-hidden ${
             entered && !prefersReducedMotion ? "aurora-drift-b" : ""
           }`}
-          style={{
-            background:
-              "radial-gradient(48% 42% at 82% 20%, rgba(167, 139, 250, 0.09) 0%, rgba(12, 7, 22, 0.03) 44%, transparent 74%), radial-gradient(36% 32% at 24% 84%, rgba(251, 191, 36, 0.045) 0%, transparent 70%)",
-          }}
         />
 
         <ArcaneSigilBackdrop
           pointerX={pointerX}
           pointerY={pointerY}
-          enablePointerFx={enablePointerFx}
+          enablePointerFx={enableSceneParallax}
           scrollY={ambientHeroY}
           scrollOpacity={sigilScrollOpacity}
+          projectsArcOpacity={hasProjects ? projectsArcOpacity : undefined}
           entered={entered}
         />
 
@@ -589,7 +653,8 @@ export function App({ config = defaultProfile }: AppProps) {
                   nudgeCount={nudgeCount}
                   pointerX={pointerX}
                   pointerY={pointerY}
-                  enableParallax={enablePointerFx}
+                  enableParallax={enableSceneParallax}
+                  swipeWind={enableTouchAmbient ? swipeWind : undefined}
                   onInteract={handleCharacterInteract}
                 />
 
@@ -597,6 +662,8 @@ export function App({ config = defaultProfile }: AppProps) {
                   profile={config}
                   entered={entered}
                   enablePointerFx={enablePointerFx}
+                  enableTouchAmbient={enableTouchAmbient}
+                  scrollTiltX={enableTouchAmbient ? scrollTiltX : undefined}
                   music={music}
                   playerRef={embeddedPlayerRef}
                   playerDismissed={playerDismissed}
@@ -651,7 +718,7 @@ export function App({ config = defaultProfile }: AppProps) {
                     activeSection={activeSection}
                     pointerX={pointerX}
                     pointerY={pointerY}
-                    enablePointerFx={enablePointerFx}
+                    enablePointerFx={enableSceneParallax}
                     onNavigate={navigateToSection}
                   />
                 ) : null}
@@ -676,6 +743,8 @@ export function App({ config = defaultProfile }: AppProps) {
                 github={config.github}
                 backToTopLabel={config.navigation.backToTopLabel}
                 enablePointerFx={enablePointerFx}
+                enableTouchAmbient={enableTouchAmbient}
+                scrollTiltX={enableTouchAmbient ? scrollTiltX : undefined}
                 pointerX={pointerX}
                 pointerY={pointerY}
                 onBackToTop={(event) => navigateToSection("profile", event)}
@@ -686,17 +755,17 @@ export function App({ config = defaultProfile }: AppProps) {
           {/* Corner liquid-droplet mini-player (shown only after embedded player scrolls past top edge) */}
           <FloatingMusicDock
             player={music}
-            visible={entered && !playerDismissed && embeddedPlayerPastTop}
+            visible={isDockVisible}
             onDismiss={handleDismissPlayer}
           />
         </main>
 
-        {/* Single root Sonner toaster */}
+        {/* Single root Sonner toaster (lifts cleanly above FloatingMusicDock on narrow mobile screens) */}
         <Toaster
           theme="dark"
           position="bottom-center"
           offset={20}
-          mobileOffset={16}
+          mobileOffset={isDockVisible ? 84 : 16}
           toastOptions={{
             style: {
               background: "rgba(14, 9, 26, 0.94)",

@@ -35,6 +35,8 @@ interface ProjectsSectionProps {
   github?: GithubContact;
   backToTopLabel: string;
   enablePointerFx: boolean;
+  enableTouchAmbient?: boolean;
+  scrollTiltX?: MotionValue<number>;
   pointerX?: MotionValue<number>;
   pointerY?: MotionValue<number>;
   onBackToTop?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
@@ -64,6 +66,7 @@ function CategoryIcon({ category }: { category: ProjectCategory }) {
 interface CompanionAccentProps {
   companion: CompanionArtConfig;
   enablePointerFx: boolean;
+  enableAmbientParallax: boolean;
   prefersReducedMotion: boolean;
   pointerX?: MotionValue<number>;
   pointerY?: MotionValue<number>;
@@ -98,6 +101,7 @@ function getProjectSpanClasses(
 function ProjectsCompanion({
   companion,
   enablePointerFx,
+  enableAmbientParallax,
   prefersReducedMotion,
   pointerX,
   pointerY,
@@ -203,7 +207,7 @@ function ProjectsCompanion({
             tapCount={tapCount}
             pointerX={pointerX}
             pointerY={pointerY}
-            enablePointerFx={enablePointerFx}
+            enablePointerFx={enableAmbientParallax}
             prefersReducedMotion={prefersReducedMotion}
             onRigStateChange={setRigActive}
           />
@@ -230,6 +234,7 @@ interface GithubOrbitCompanionProps {
   githubLabel: string;
   companion: CompanionArtConfig;
   enablePointerFx: boolean;
+  enableAmbientParallax: boolean;
   prefersReducedMotion: boolean;
   pointerX?: MotionValue<number>;
   pointerY?: MotionValue<number>;
@@ -246,6 +251,7 @@ function GithubOrbitCompanion({
   githubLabel,
   companion,
   enablePointerFx,
+  enableAmbientParallax,
   prefersReducedMotion,
   pointerX,
   pointerY,
@@ -475,7 +481,7 @@ function GithubOrbitCompanion({
   }, [prefersReducedMotion, companion.width, companion.height, crawlSpeedMv]);
 
   return (
-    <div className="my-9 mx-10 inline-flex shrink-0 items-center justify-center sm:my-8 sm:mx-10">
+    <div className="my-10 mx-11 inline-flex shrink-0 items-center justify-center sm:my-8 sm:mx-10">
       <div
         ref={stageRef}
         data-testid="github-orbit-stage"
@@ -543,7 +549,7 @@ function GithubOrbitCompanion({
                     tapCount={tapCount}
                     pointerX={pointerX}
                     pointerY={pointerY}
-                    enablePointerFx={enablePointerFx}
+                    enablePointerFx={enableAmbientParallax}
                     prefersReducedMotion={prefersReducedMotion}
                     facingScaleX={-1}
                     crawlSpeed={crawlSpeedMv}
@@ -583,6 +589,8 @@ interface ProjectCardProps {
   repoLinkLabel: string;
   liveLinkLabel: string;
   enablePointerFx: boolean;
+  enableTouchAmbient: boolean;
+  scrollTiltX?: MotionValue<number>;
   prefersReducedMotion: boolean;
 }
 
@@ -596,6 +604,8 @@ function ProjectCard({
   repoLinkLabel,
   liveLinkLabel,
   enablePointerFx,
+  enableTouchAmbient,
+  scrollTiltX,
   prefersReducedMotion,
 }: ProjectCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
@@ -665,6 +675,11 @@ function ProjectCard({
       onPointerMove={handlePointerMove}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
+      style={
+        !enablePointerFx && enableTouchAmbient && scrollTiltX
+          ? { rotateX: scrollTiltX, transformPerspective: 1100 }
+          : undefined
+      }
       initial={
         prefersReducedMotion
           ? false
@@ -687,7 +702,7 @@ function ProjectCard({
       } ${spanClass}`}
     >
       {project.featured ? <span aria-hidden="true" className="glass-top-specular" /> : null}
-      {/* Fine-pointer GPU-composited cursor spotlight (zero React state on pointermove) */}
+      {/* Fine-pointer cursor spotlight OR touch-native ambient light on featured card */}
       {enablePointerFx ? (
         <motion.div
           aria-hidden="true"
@@ -700,6 +715,19 @@ function ProjectCard({
               "radial-gradient(circle at center, rgba(192, 132, 252, 0.11) 0%, rgba(139, 92, 246, 0.04) 44%, transparent 72%)",
           }}
         />
+      ) : enableTouchAmbient && project.featured ? (
+        <>
+          <div
+            aria-hidden="true"
+            data-testid="featured-project-ambient-spotlight"
+            className="ambient-spotlight-drift pointer-events-none absolute -top-24 -left-24 z-0 h-[360px] w-[360px] rounded-full"
+            style={{
+              background:
+                "radial-gradient(circle at 46% 46%, rgba(192, 132, 252, 0.16) 0%, rgba(139, 92, 246, 0.075) 40%, rgba(251, 191, 36, 0.035) 58%, transparent 74%)",
+            }}
+          />
+          <span aria-hidden="true" className="mobile-specular-sweep" />
+        </>
       ) : null}
 
       <div className="relative z-10 flex flex-col gap-3.5">
@@ -813,10 +841,13 @@ export function ProjectsSection({
   github,
   backToTopLabel,
   enablePointerFx,
+  enableTouchAmbient = false,
+  scrollTiltX,
   pointerX,
   pointerY,
   onBackToTop,
 }: ProjectsSectionProps) {
+  const enableAmbientParallax = enablePointerFx || enableTouchAmbient;
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [activeCategory, setActiveCategory] = useState<FilterCategory>("all");
   const [hasFiltered, setHasFiltered] = useState(false);
@@ -878,6 +909,7 @@ export function ProjectsSection({
               githubLabel={section.githubProfileCta}
               companion={section.companionArt}
               enablePointerFx={enablePointerFx}
+              enableAmbientParallax={enableAmbientParallax}
               prefersReducedMotion={prefersReducedMotion}
               pointerX={pointerX}
               pointerY={pointerY}
@@ -904,6 +936,7 @@ export function ProjectsSection({
                 <ProjectsCompanion
                   companion={section.companionArt}
                   enablePointerFx={enablePointerFx}
+                  enableAmbientParallax={enableAmbientParallax}
                   prefersReducedMotion={prefersReducedMotion}
                   pointerX={pointerX}
                   pointerY={pointerY}
@@ -950,7 +983,7 @@ export function ProjectsSection({
                 className={`touch-pill-btn relative z-10 inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl border px-3.5 text-xs font-medium transition-[color,transform,border-color,background-color] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 motion-safe:active:scale-[0.97] ${
                   isActive
                     ? "border-transparent text-[#F4F0FA]"
-                    : "border-[#C084FC]/[0.12] bg-[#120C20]/60 text-[#B2A7C8] hover:border-[#C084FC]/24 hover:text-[#EAE3F7]"
+                    : "border-[#C084FC]/[0.12] bg-[#120C20]/60 text-[#B2A7C8] active:border-[#C084FC]/32 active:text-[#F4F0FA] hover:border-[#C084FC]/24 hover:text-[#EAE3F7]"
                 }`}
               >
                 {label}
@@ -980,6 +1013,8 @@ export function ProjectsSection({
               repoLinkLabel={section.repoLinkLabel}
               liveLinkLabel={section.liveLinkLabel}
               enablePointerFx={enablePointerFx}
+              enableTouchAmbient={enableTouchAmbient}
+              scrollTiltX={scrollTiltX}
               prefersReducedMotion={prefersReducedMotion}
             />
           ))}

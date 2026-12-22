@@ -21,6 +21,7 @@ interface CharacterStageProps {
   pointerX: MotionValue<number>;
   pointerY: MotionValue<number>;
   enableParallax: boolean;
+  swipeWind?: MotionValue<number>;
   onInteract: () => void;
 }
 
@@ -36,6 +37,7 @@ export function CharacterStage({
   pointerX,
   pointerY,
   enableParallax,
+  swipeWind,
   onInteract,
 }: CharacterStageProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -145,7 +147,7 @@ export function CharacterStage({
 
   return (
     <motion.div
-      className="relative z-10 -mb-2 flex w-[172px] shrink-0 select-none justify-center sm:-mb-3 sm:w-[204px] md:z-10 md:mb-0 md:w-[300px] lg:w-[390px] xl:w-[440px]"
+      className="relative z-10 -mb-8 flex w-[228px] min-[400px]:w-[248px] shrink-0 select-none justify-center sm:-mb-10 sm:w-[276px] md:z-10 md:mb-0 md:w-[300px] lg:w-[390px] xl:w-[440px]"
       initial={entranceInitial}
       animate={entranceAnimate}
       transition={
@@ -173,7 +175,7 @@ export function CharacterStage({
         }
         transition={SPRING_ENGAGE}
       >
-        {/* Parallax layer (desktop fine pointer only) */}
+        {/* Parallax layer (desktop fine pointer or touch-native ambient drift) */}
         <motion.div
           className="relative w-full"
           style={
@@ -260,6 +262,7 @@ export function CharacterStage({
                       pointerX={pointerX}
                       pointerY={pointerY}
                       enablePointerFx={enableParallax}
+                      swipeWind={swipeWind}
                       prefersReducedMotion={prefersReducedMotion}
                       className="character-mask-fade"
                       onRigStateChange={setRigActive}

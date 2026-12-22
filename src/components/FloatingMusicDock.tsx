@@ -266,7 +266,7 @@ export function FloatingMusicDock({ player, visible, onDismiss }: FloatingMusicD
             ) : null}
 
             {/* Primary compact corner row */}
-            <div className="relative z-10 flex items-center gap-2 px-2.5 py-2">
+            <div className="relative z-10 flex items-center gap-1.5 px-2 py-1.5 sm:gap-2 sm:px-2.5 sm:py-2">
               <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-xl border border-[#C084FC]/22 bg-[#090512] shadow-[0_6px_16px_-10px_rgba(0,0,0,0.85)]">
                 {currentTrack.resolvedCover ? (
                   <img
@@ -299,7 +299,7 @@ export function FloatingMusicDock({ player, visible, onDismiss }: FloatingMusicD
                 ) : null}
               </div>
 
-              <div className="min-w-0 max-w-[116px] flex-1 leading-tight sm:max-w-[144px]">
+              <div className="min-w-0 flex-1 leading-tight sm:max-w-[164px]">
                 <p className="truncate text-xs font-semibold text-[#F4F0FA]">{currentTrack.title}</p>
                 <p
                   className={`mt-0.5 truncate text-[10px] ${

@@ -4,6 +4,7 @@ import {
   motion,
   useMotionValue,
   useSpring,
+  useTransform,
   type AnimationPlaybackControls,
   type MotionValue,
 } from "framer-motion";
@@ -27,6 +28,8 @@ interface BioCardProps {
   profile: ProfileConfig;
   entered: boolean;
   enablePointerFx: boolean;
+  enableTouchAmbient?: boolean;
+  scrollTiltX?: MotionValue<number>;
   music: MusicPlayerState;
   playerRef?: React.RefObject<HTMLElement | null>;
   playerDismissed?: boolean;
@@ -49,6 +52,7 @@ interface PerchedCompanionProps {
   pointerY?: MotionValue<number>;
   tiltY?: MotionValue<number>;
   enablePointerFx: boolean;
+  enableAmbientParallax: boolean;
   prefersReducedMotion: boolean;
 }
 
@@ -64,6 +68,7 @@ function PerchedCompanion({
   pointerY,
   tiltY,
   enablePointerFx,
+  enableAmbientParallax,
   prefersReducedMotion,
 }: PerchedCompanionProps) {
   const hopY = useMotionValue(0);
@@ -143,7 +148,7 @@ function PerchedCompanion({
           ? { duration: 0.2, ease: "easeOut" }
           : { type: "spring", stiffness: 210, damping: 20, mass: 0.75, delay: 0.22 }
       }
-      style={enablePointerFx ? { z: 18 } : undefined}
+      style={enableAmbientParallax ? { z: 18 } : undefined}
       className="absolute -top-[46px] right-4 z-30 w-[62px] select-none sm:-top-[56px] sm:right-6 sm:w-[74px] lg:-top-[62px] lg:right-7 lg:w-[82px]"
     >
       <motion.button
@@ -176,7 +181,7 @@ function PerchedCompanion({
               pointerX={pointerX}
               pointerY={pointerY}
               tiltY={tiltY}
-              enablePointerFx={enablePointerFx}
+              enablePointerFx={enableAmbientParallax}
               prefersReducedMotion={prefersReducedMotion}
               onRigStateChange={setRigActive}
             />
@@ -204,6 +209,8 @@ export function BioCard({
   profile,
   entered,
   enablePointerFx,
+  enableTouchAmbient = false,
+  scrollTiltX,
   music,
   playerRef,
   playerDismissed = false,
@@ -240,6 +247,8 @@ export function BioCard({
   const rotateX = useSpring(tiltRawX, SPRING_TILT);
   const rotateY = useSpring(tiltRawY, SPRING_TILT);
   const smoothSpotOpacity = useSpring(spotOpacity, { stiffness: 220, damping: 28 });
+  const enableAmbientParallax = enablePointerFx || enableTouchAmbient;
+  const scrollLightY = useTransform(scrollTiltX ?? tiltRawX, [-2.2, 2.2], [-18, 18]);
 
   useEffect(() => {
     if (!enablePointerFx) {
@@ -388,7 +397,13 @@ export function BioCard({
               transformPerspective: 1100,
               transformStyle: "preserve-3d",
             }
-          : undefined
+          : enableTouchAmbient && scrollTiltX
+            ? {
+                rotateX: scrollTiltX,
+                transformPerspective: 1100,
+                transformStyle: "preserve-3d",
+              }
+            : undefined
       }
       className="relative z-20 w-full max-w-[440px] md:-mt-4 md:max-w-[468px] lg:-mt-6 lg:max-w-[520px]"
     >
@@ -400,8 +415,9 @@ export function BioCard({
           isCardEngaged={cardEngaged}
           pointerX={pointerX}
           pointerY={pointerY}
-          tiltY={rotateY}
+          tiltY={enablePointerFx ? rotateY : scrollTiltX}
           enablePointerFx={enablePointerFx}
+          enableAmbientParallax={enableAmbientParallax}
           prefersReducedMotion={prefersReducedMotion}
         />
       ) : null}
@@ -469,10 +485,11 @@ export function BioCard({
           </div>
         ) : null}
 
-        {/* Fine-pointer GPU-composited cursor spotlight overlay */}
+        {/* Fine-pointer cursor spotlight OR touch-native autonomous breathing light + glass shimmer */}
         {enablePointerFx ? (
           <motion.div
             aria-hidden="true"
+            data-testid="bio-card-pointer-spotlight"
             className="pointer-events-none absolute top-0 left-0 z-0 h-[560px] w-[560px] rounded-full"
             style={{
               x: spotX,
@@ -482,6 +499,30 @@ export function BioCard({
                 "radial-gradient(circle at center, rgba(192, 132, 252, 0.13) 0%, rgba(139, 92, 246, 0.05) 42%, transparent 72%)",
             }}
           />
+        ) : enableTouchAmbient ? (
+          <>
+            <motion.div
+              aria-hidden="true"
+              style={scrollTiltX ? { y: scrollLightY } : undefined}
+              className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+            >
+              <div
+                data-testid="bio-card-ambient-spotlight"
+                className={`pointer-events-none absolute -top-20 -left-24 h-[420px] w-[420px] rounded-full ${
+                  entered ? "ambient-spotlight-drift" : "opacity-0"
+                }`}
+                style={{
+                  background:
+                    "radial-gradient(circle at 46% 46%, rgba(192, 132, 252, 0.18) 0%, rgba(139, 92, 246, 0.085) 38%, rgba(251, 191, 36, 0.04) 56%, transparent 74%)",
+                }}
+              />
+            </motion.div>
+            <span
+              aria-hidden="true"
+              data-testid="bio-card-specular-sweep"
+              className={entered ? "mobile-specular-sweep" : "opacity-0"}
+            />
+          </>
         ) : null}
 
         <div className="relative z-10 flex flex-col gap-3.5 sm:gap-4">

@@ -594,10 +594,10 @@ export function ScrollFollowerBrushbuddy({
         animate={entered ? { opacity: 1 } : { opacity: 0 }}
         transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
         style={prefersReducedMotion ? { x: 0 } : { x: crawlerX }}
-        className="pointer-events-none absolute -bottom-[5px] left-0 h-[10px] w-[108px] sm:w-[128px] lg:w-[144px]"
+        className="pointer-events-none absolute -bottom-[5px] left-0 h-[10px] w-[96px] sm:w-[128px] lg:w-[144px]"
       >
         <div
-          className="h-full w-full -translate-x-[18%] rounded-full"
+          className="h-full w-full -translate-x-[12.5%] rounded-full sm:-translate-x-[18%]"
           style={{
             background:
               "radial-gradient(ellipse at 50% 50%, rgba(192, 132, 252, 0.52) 0%, rgba(251, 191, 36, 0.28) 38%, rgba(139, 92, 246, 0.12) 66%, transparent 100%)",
@@ -623,7 +623,7 @@ export function ScrollFollowerBrushbuddy({
           aria-label={ariaLabel}
           title={titleText}
           style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
-          className="pointer-events-auto group relative block w-full cursor-pointer rounded-xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 disabled:pointer-events-none"
+          className="pointer-events-auto group relative block min-h-11 w-full cursor-pointer rounded-xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 disabled:pointer-events-none"
         >
           <span
             aria-hidden="true"

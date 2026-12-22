@@ -225,6 +225,17 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
+/* Tactile non-sticky press glow on touch & pointer */
+.project-glass-card:active {
+  border-color: rgba(192, 132, 252, 0.34);
+  background: linear-gradient(
+    165deg,
+    rgba(22, 14, 38, 0.88) 0%,
+    rgba(14, 8, 26, 0.84) 58%,
+    rgba(9, 6, 18, 0.92) 100%
+  );
+}
+
 /* Compact music player controls */
 .player-icon-btn {
   background: transparent;
@@ -616,12 +627,101 @@
   }
 }
 
+.aurora-wash-a {
+  background:
+    radial-gradient(54% 46% at 18% 24%, rgba(139, 92, 246, 0.12) 0%, rgba(76, 29, 149, 0.05) 42%, transparent 74%),
+    radial-gradient(40% 38% at 84% 76%, rgba(192, 132, 252, 0.08) 0%, transparent 70%);
+}
+
+.aurora-wash-b {
+  background:
+    radial-gradient(48% 42% at 82% 20%, rgba(167, 139, 250, 0.09) 0%, rgba(12, 7, 22, 0.03) 44%, transparent 74%),
+    radial-gradient(36% 32% at 24% 84%, rgba(251, 191, 36, 0.045) 0%, transparent 70%);
+}
+
+@media (max-width: 767px) {
+  .aurora-wash-a {
+    background:
+      radial-gradient(68% 48% at 26% 22%, rgba(139, 92, 246, 0.17) 0%, rgba(76, 29, 149, 0.07) 44%, transparent 74%),
+      radial-gradient(54% 42% at 82% 76%, rgba(192, 132, 252, 0.12) 0%, transparent 72%);
+  }
+
+  .aurora-wash-b {
+    background:
+      radial-gradient(58% 44% at 78% 18%, rgba(167, 139, 250, 0.13) 0%, rgba(12, 7, 22, 0.04) 46%, transparent 74%),
+      radial-gradient(48% 36% at 20% 82%, rgba(251, 191, 36, 0.07) 0%, transparent 72%);
+  }
+}
+
 .aurora-drift-a {
   animation: aurora-drift-a 24s ease-in-out infinite;
 }
 
 .aurora-drift-b {
   animation: aurora-drift-b 31s ease-in-out infinite;
+}
+
+/* Autonomous touch-native Lissajous breathing spotlight & glass shimmer (GPU compositor-only) */
+@keyframes ambient-spotlight-drift {
+  0%,
+  100% {
+    transform: translate3d(-10%, -8%, 0);
+    opacity: 0.72;
+  }
+  25% {
+    transform: translate3d(38%, 6%, 0);
+    opacity: 0.96;
+  }
+  50% {
+    transform: translate3d(18%, 34%, 0);
+    opacity: 0.8;
+  }
+  75% {
+    transform: translate3d(-14%, 22%, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes mobile-specular-sweep {
+  0%,
+  58% {
+    transform: translate3d(-140%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  68% {
+    opacity: 0.52;
+  }
+  84% {
+    transform: translate3d(240%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(240%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.ambient-spotlight-drift {
+  animation: ambient-spotlight-drift 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.mobile-specular-sweep {
+  pointer-events: none;
+  position: absolute;
+  inset: -12% auto -12% 0;
+  width: 52%;
+  z-index: 2;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(216, 180, 254, 0.14) 45%,
+    rgba(251, 191, 36, 0.08) 58%,
+    transparent 100%
+  );
+  opacity: 0;
+  animation: mobile-specular-sweep 9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
 }
 
 @keyframes companion-snooze {
@@ -753,11 +853,18 @@
   .sigil-spin-ccw,
   .aurora-drift-a,
   .aurora-drift-b,
+  .ambient-spotlight-drift,
+  .mobile-specular-sweep,
   .eq-bar-1,
   .eq-bar-2,
   .eq-bar-3 {
     animation: none;
     will-change: auto;
+  }
+
+  .ambient-spotlight-drift,
+  .mobile-specular-sweep {
+    display: none;
   }
 
   .dock-tray-grid {
