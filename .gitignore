@@ -3,4 +3,5 @@ dist/
 .DS_Store
 *.local
 scripts/_cutout_preview*.png
+scripts/_brushbuddies_preview*.png
 coverage/

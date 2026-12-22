@@ -88,6 +88,12 @@
     overscroll-behavior: none;
   }
 
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
   body {
     margin: 0;
     min-height: 100dvh;
@@ -139,6 +145,169 @@
   -webkit-backdrop-filter: blur(16px) saturate(120%);
 }
 
+/* Compact floating section navigation surface */
+.nav-glass-surface {
+  background: rgba(12, 7, 22, 0.78);
+  border: 1px solid rgba(192, 132, 252, 0.16);
+  box-shadow:
+    0 14px 36px -16px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(14px) saturate(120%);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+}
+
+/* Obsidian-amethyst portfolio project card */
+.project-glass-card {
+  background: linear-gradient(
+    165deg,
+    rgba(16, 10, 29, 0.8) 0%,
+    rgba(11, 6, 21, 0.78) 58%,
+    rgba(8, 5, 16, 0.88) 100%
+  );
+  border: 1px solid rgba(192, 132, 252, 0.14);
+  box-shadow:
+    0 20px 52px -24px rgba(0, 0, 0, 0.84),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(14px) saturate(115%);
+  -webkit-backdrop-filter: blur(14px) saturate(115%);
+  transition:
+    border-color 180ms ease-out,
+    background-color 180ms ease-out;
+}
+
+.project-glass-card-featured {
+  border-color: rgba(192, 132, 252, 0.28);
+  box-shadow:
+    0 24px 60px -24px rgba(0, 0, 0, 0.88),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Compact music player controls */
+.player-icon-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    color 150ms ease-out;
+}
+
+.player-icon-btn:not(:disabled):active {
+  background: rgba(139, 92, 246, 0.18);
+}
+
+.player-play-btn {
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(192, 132, 252, 0.34);
+  cursor: pointer;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease-out,
+    border-color 150ms ease-out;
+}
+
+.player-play-btn:not(:disabled):active {
+  background: rgba(139, 92, 246, 0.32);
+}
+
+/* Accessible transparent native range overlay above composite scaleX fill track */
+.player-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  margin: 0;
+  cursor: pointer;
+}
+
+.player-range:disabled {
+  cursor: not-allowed;
+}
+
+.player-range::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+}
+
+.player-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -3.5px;
+  border-radius: 9999px;
+  background: #e9d5ff;
+  border: 1px solid rgba(139, 92, 246, 0.7);
+  box-shadow: 0 0 10px rgba(192, 132, 252, 0.45);
+  opacity: 0.92;
+  transition: transform 140ms var(--ease-out), opacity 140ms ease-out;
+}
+
+.player-range:disabled::-webkit-slider-thumb {
+  opacity: 0;
+}
+
+.player-range::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+
+.player-range::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #e9d5ff;
+  border: 1px solid rgba(139, 92, 246, 0.7);
+  box-shadow: 0 0 10px rgba(192, 132, 252, 0.45);
+  transition: transform 140ms var(--ease-out), opacity 140ms ease-out;
+}
+
+.player-range:disabled::-moz-range-thumb {
+  opacity: 0;
+}
+
+.player-range:focus-visible {
+  outline: 2px solid rgba(192, 132, 252, 0.72);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Composite-only (scaleY) active playback equalizer bars */
+.eq-bar {
+  display: block;
+  width: 2px;
+  height: 10px;
+  border-radius: 9999px;
+  background: #d8b4fe;
+  transform-origin: bottom center;
+  transform: scaleY(0.35);
+}
+
+.eq-bar-1 {
+  animation: eq-bounce 740ms ease-in-out infinite alternate;
+}
+
+.eq-bar-2 {
+  animation: eq-bounce 610ms ease-in-out 140ms infinite alternate;
+}
+
+.eq-bar-3 {
+  animation: eq-bounce 820ms ease-in-out 260ms infinite alternate;
+}
+
+@keyframes eq-bounce {
+  0% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(0.95);
+  }
+  100% {
+    transform: scaleY(0.45);
+  }
+}
+
 /* Tactile press feedback on every input device (touch + pointer) */
 .interactive-row {
   background: rgba(18, 12, 32, 0.62);
@@ -175,6 +344,11 @@
   .interactive-pill:active {
     transform: scale(0.97);
   }
+
+  .player-icon-btn:not(:disabled):active,
+  .player-play-btn:not(:disabled):active {
+    transform: scale(0.94);
+  }
 }
 
 /* Gate hover affordances and compact desktop control sizes strictly to fine-pointer devices */
@@ -189,6 +363,29 @@
     height: 2.5rem;
   }
 
+  .nav-pill-btn {
+    min-height: 2.25rem;
+  }
+
+  .player-transport-btn {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .player-play-btn {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+
+  .player-mute-btn {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  .player-range-wrap {
+    height: 1.75rem;
+  }
+
   .interactive-row:hover {
     border-color: var(--border-hover);
     background: rgba(29, 19, 51, 0.78);
@@ -200,8 +397,23 @@
     color: var(--text-primary);
   }
 
-  .avatar-trigger:hover .avatar-ring {
+  .player-icon-btn:not(:disabled):hover {
+    border-color: rgba(192, 132, 252, 0.22);
+    background: rgba(139, 92, 246, 0.14);
+    color: var(--text-primary);
+  }
+
+  .player-play-btn:not(:disabled):hover {
     border-color: rgba(192, 132, 252, 0.56);
+    background: rgba(139, 92, 246, 0.34);
+  }
+
+  .project-glass-card:hover {
+    border-color: rgba(192, 132, 252, 0.3);
+  }
+
+  .project-glass-card-featured:hover {
+    border-color: rgba(192, 132, 252, 0.44);
   }
 }
 
@@ -227,6 +439,12 @@
     drop-shadow(0 8px 16px rgba(5, 3, 10, 0.72));
 }
 
+/* Soft grounded shadow + delicate amethyst moonlight rim under the perched Brushbuddies */
+.companion-shadow {
+  filter: drop-shadow(0 4px 10px rgba(5, 3, 10, 0.88))
+    drop-shadow(0 0 9px rgba(192, 132, 252, 0.28));
+}
+
 /* Soft bottom dissolution so character blends into the obsidian stage */
 .character-mask-fade {
   mask-image: linear-gradient(to bottom, #000 0%, #000 72%, rgba(0, 0, 0, 0.5) 87%, transparent 100%);
@@ -237,11 +455,6 @@
     rgba(0, 0, 0, 0.5) 87%,
     transparent 100%
   );
-}
-
-/* Monochrome manga frames softened with noble amethyst silver-wash (avoids harsh white glare) */
-.manga-portrait-tone {
-  filter: contrast(1.08) brightness(0.84);
 }
 
 /* Compositor-only ambient & one-shot entrance animations */
@@ -282,6 +495,16 @@
   }
 }
 
+@keyframes companion-bob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) rotate(1.1deg);
+  }
+}
+
 @keyframes curtain-pulse {
   0%,
   100% {
@@ -297,6 +520,11 @@
   will-change: transform;
 }
 
+.animate-companion-bob {
+  animation: companion-bob 4.8s ease-in-out infinite;
+  transform-origin: 50% 92%;
+}
+
 .animate-curtain-pulse {
   animation: curtain-pulse 3.2s ease-in-out infinite;
 }
@@ -309,7 +537,16 @@
   }
 
   .animate-character-breathe,
-  .animate-curtain-pulse {
+  .animate-companion-bob,
+  .animate-curtain-pulse,
+  .eq-bar-1,
+  .eq-bar-2,
+  .eq-bar-3 {
     animation: none;
+    will-change: auto;
+  }
+
+  .eq-bar {
+    transform: scaleY(0.6);
   }
 }

@@ -8,10 +8,12 @@ import {
   type MotionValue,
 } from "framer-motion";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { AnimatedCharacter } from "./AnimatedCharacter";
 
 interface CharacterStageProps {
   entered: boolean;
   imageSrc: string;
+  weightsSrc?: string;
   alt: string;
   isEngaged: boolean;
   nudgeCount: number;
@@ -27,6 +29,7 @@ const SPRING_ENGAGE = { stiffness: 260, damping: 24, mass: 0.7 };
 export function CharacterStage({
   entered,
   imageSrc,
+  weightsSrc,
   alt,
   isEngaged,
   nudgeCount,
@@ -40,6 +43,7 @@ export function CharacterStage({
   const isHoveredRef = useRef(false);
   const isFocusedRef = useRef(false);
   const [isLocalEngaged, setIsLocalEngaged] = useState(false);
+  const [webglActive, setWebglActive] = useState(false);
 
   const syncLocalEngage = useCallback(() => {
     setIsLocalEngaged(isHoveredRef.current || isFocusedRef.current);
@@ -58,7 +62,7 @@ export function CharacterStage({
   const parallaxY = useSpring(rawY, SPRING_PARALLAX);
   const parallaxRotate = useSpring(rawRotate, SPRING_PARALLAX);
 
-  // Interruptible spring impulse when user taps character or switches mood
+  // Interruptible spring impulse when user taps character
   const nudgeY = useMotionValue(0);
   const nudgeRotate = useMotionValue(0);
   const rimPulse = useMotionValue(0);
@@ -193,7 +197,7 @@ export function CharacterStage({
             }}
           />
 
-          {/* Transient amethyst pulse burst on tap / mood switch */}
+          {/* Transient amethyst pulse burst on tap */}
           <motion.div
             aria-hidden="true"
             className="pointer-events-none absolute -inset-x-8 -inset-y-6 -z-10 rounded-full"
@@ -204,7 +208,7 @@ export function CharacterStage({
             }}
           />
 
-          {/* Interruptible tap/mood wake-up nudge layer */}
+          {/* Interruptible tap wake-up nudge layer */}
           <motion.div
             style={prefersReducedMotion ? undefined : { y: nudgeY, rotate: nudgeRotate }}
           >
@@ -229,26 +233,32 @@ export function CharacterStage({
                 isFocusedRef.current = false;
                 syncLocalEngage();
               }}
-              aria-label="Взаимодействовать с персонажем и сменить настроение"
+              aria-label="Взаимодействовать с персонажем"
               className="group relative block w-full cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
             >
-              {/* Compositor-only gentle idle breath; one-shot CSS clipPath reveal reverts cleanly to none after entrance */}
-              <div className={entered ? "animate-character-breathe" : undefined}>
+              {/* Live WebGL mesh handles anatomical breathing when active; fallback static img uses gentle CSS breath */}
+              <div className={entered && !webglActive ? "animate-character-breathe" : undefined}>
                 <div className="character-rim-shadow">
                   <div
-                    className={`aspect-[567/891] w-full ${
+                    className={`aspect-[563/889] w-full ${
                       entered ? "character-reveal-enter" : "character-reveal-hidden"
                     }`}
                   >
-                    <img
-                      src={imageSrc}
+                    <AnimatedCharacter
+                      imageSrc={imageSrc}
+                      weightsSrc={weightsSrc}
                       alt={alt}
-                      width={567}
-                      height={891}
-                      fetchPriority="high"
-                      draggable={false}
-                      decoding="async"
-                      className="character-mask-fade block h-full w-full object-contain"
+                      width={563}
+                      height={889}
+                      entered={entered}
+                      isEngaged={engaged}
+                      nudgeCount={nudgeCount}
+                      pointerX={pointerX}
+                      pointerY={pointerY}
+                      enablePointerFx={enableParallax}
+                      prefersReducedMotion={prefersReducedMotion}
+                      className="character-mask-fade"
+                      onWebglStateChange={setWebglActive}
                     />
                   </div>
                 </div>

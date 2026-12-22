@@ -32,3 +32,32 @@ if (typeof HTMLMediaElement !== "undefined") {
     value: () => {},
   });
 }
+
+// JSDOM prints "Not implemented" on canvas.getContext(); return null cleanly unless mocked
+if (typeof HTMLCanvasElement !== "undefined") {
+  Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+    configurable: true,
+    writable: true,
+    value: () => null,
+  });
+}
+
+// JSDOM does not implement IntersectionObserver (used by Framer Motion whileInView and section nav)
+if (typeof globalThis.IntersectionObserver === "undefined") {
+  class PolyfillIntersectionObserver {
+    readonly root = null;
+    readonly rootMargin = "";
+    readonly thresholds: readonly number[] = [];
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
+  }
+  Object.defineProperty(globalThis, "IntersectionObserver", {
+    configurable: true,
+    writable: true,
+    value: PolyfillIntersectionObserver,
+  });
+}

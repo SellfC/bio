@@ -61,3 +61,26 @@ export function FunPayIcon({ className, ...props }: BrandIconProps) {
     </svg>
   );
 }
+
+/**
+ * GitHub Octocat mark — optically centered in 24x24 (19.5 x 19 live area)
+ * to match the visual weight of Discord, Telegram & FunPay.
+ */
+export function GitHubIcon({ className, ...props }: BrandIconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+      className={className}
+      {...props}
+    >
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M12 2.25c-5.38 0-9.75 4.37-9.75 9.75 0 4.31 2.79 7.96 6.67 9.25.49.09.67-.21.67-.47 0-.23-.01-.85-.01-1.67-2.71.59-3.28-1.31-3.28-1.31-.44-1.13-1.08-1.43-1.08-1.43-.89-.61.07-.59.07-.59.98.07 1.49 1.01 1.49 1.01.87 1.49 2.29 1.06 2.84.81.09-.63.34-1.06.62-1.31-2.16-.25-4.44-1.08-4.44-4.82 0-1.06.38-1.93 1-2.61-.1-.25-.43-1.24.1-2.58 0 0 .82-.26 2.68 1a9.35 9.35 0 0 1 4.88 0c1.86-1.26 2.68-1 2.68-1 .53 1.34.2 2.33.1 2.58.62.68 1 1.55 1 2.61 0 3.75-2.28 4.57-4.45 4.81.35.3.66.9.66 1.81 0 1.31-.01 2.36-.01 2.68 0 .26.18.57.68.47a9.75 9.75 0 0 0 6.66-9.25c0-5.38-4.37-9.75-9.75-9.75Z"
+      />
+    </svg>
+  );
+}

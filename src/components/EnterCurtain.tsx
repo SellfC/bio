@@ -65,7 +65,7 @@ export function EnterCurtain({
         <motion.div
           ref={overlayRef}
           key="enter-curtain"
-          className="fixed inset-0 z-50 flex min-h-[100dvh] w-full items-center justify-center bg-[#05030A]/[0.98]"
+          className="fixed inset-0 z-50 flex min-h-[100dvh] w-full items-center justify-center bg-[#05030A]"
           initial={{ opacity: 1 }}
           exit={
             prefersReducedMotion

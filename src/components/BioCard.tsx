@@ -1,46 +1,163 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AnimatePresence,
+  animate,
   motion,
   useMotionValue,
   useSpring,
+  type AnimationPlaybackControls,
 } from "framer-motion";
-import {
-  ArrowUpRight,
-  Check,
-  Copy,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+import { ArrowUpRight, Check, Copy } from "lucide-react";
 import { toast } from "sonner";
-import type { ProfileConfig } from "../config/profile";
+import {
+  sanitizeExternalUrl,
+  type CompanionArtConfig,
+  type ProfileConfig,
+} from "../config/profile";
 import { copyToClipboard } from "../lib/clipboard";
-import type { AmbientAudioState } from "../hooks/useAmbientAudio";
+import type { MusicPlayerState } from "../hooks/useMusicPlayer";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { DiscordIcon, FunPayIcon, TelegramIcon } from "./icons/BrandIcons";
+import { DiscordIcon, FunPayIcon, GitHubIcon, TelegramIcon } from "./icons/BrandIcons";
+import { MusicPlayer } from "./MusicPlayer";
 
 interface BioCardProps {
   profile: ProfileConfig;
   entered: boolean;
-  moodIndex: number;
   enablePointerFx: boolean;
-  audio: AmbientAudioState;
-  onCycleMood: () => void;
+  music: MusicPlayerState;
   onEngageChange: (engaged: boolean) => void;
 }
 
 const SPRING_TILT = { stiffness: 180, damping: 24, mass: 0.55 };
 const SPRING_SPOT = { stiffness: 260, damping: 30, mass: 0.4 };
 const SPOTLIGHT_HALF_SIZE = 280;
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+
+interface PerchedCompanionProps {
+  companion: CompanionArtConfig;
+  entered: boolean;
+  enablePointerFx: boolean;
+  prefersReducedMotion: boolean;
+}
+
+/**
+ * Interactive perched Brushbuddies companion with interruptible <=2-keyframe spring response (G3).
+ */
+function PerchedCompanion({
+  companion,
+  entered,
+  enablePointerFx,
+  prefersReducedMotion,
+}: PerchedCompanionProps) {
+  const hopY = useMotionValue(0);
+  const hopRotate = useMotionValue(0);
+  const tapCountRef = useRef(0);
+  const controlsRef = useRef<AnimationPlaybackControls[]>([]);
+
+  const stopActiveAnimations = useCallback(() => {
+    for (const ctrl of controlsRef.current) {
+      ctrl.stop();
+    }
+    controlsRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      stopActiveAnimations();
+      hopY.set(0);
+      hopRotate.set(0);
+    }
+  }, [prefersReducedMotion, stopActiveAnimations, hopY, hopRotate]);
+
+  useEffect(() => stopActiveAnimations, [stopActiveAnimations]);
+
+  const triggerSpringHop = useCallback(() => {
+    if (prefersReducedMotion) return;
+    stopActiveAnimations();
+    tapCountRef.current += 1;
+    const tiltDir = tapCountRef.current % 2 === 0 ? -1 : 1;
+
+    // Two-keyframe velocity impulse from live state (framer-motion v12 spring constraint G3)
+    const curY = hopY.get();
+    if (Math.abs(curY) < 0.25) {
+      hopY.set(-0.6);
+    }
+    const yAnim = animate(hopY, 0, {
+      type: "spring",
+      stiffness: 280,
+      damping: 14,
+      mass: 0.7,
+      velocity: curY < -6 ? -115 : -195,
+    });
+
+    const curRot = hopRotate.get();
+    if (Math.abs(curRot) < 0.15) {
+      hopRotate.set(tiltDir * 0.4);
+    }
+    const rotAnim = animate(hopRotate, 0, {
+      type: "spring",
+      stiffness: 240,
+      damping: 13,
+      mass: 0.72,
+      velocity: tiltDir * 24,
+    });
+
+    controlsRef.current = [yAnim, rotAnim];
+  }, [prefersReducedMotion, stopActiveAnimations, hopY, hopRotate]);
+
+  return (
+    <motion.div
+      initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.92 }}
+      animate={
+        !entered
+          ? prefersReducedMotion
+            ? { opacity: 0 }
+            : { opacity: 0, y: 12, scale: 0.92 }
+          : prefersReducedMotion
+            ? { opacity: 1 }
+            : { opacity: 1, y: 0, scale: 1 }
+      }
+      transition={
+        prefersReducedMotion
+          ? { duration: 0.2, ease: "easeOut" }
+          : { type: "spring", stiffness: 210, damping: 20, mass: 0.75, delay: 0.22 }
+      }
+      className="absolute -top-[44px] right-4 z-30 w-[58px] select-none sm:-top-[52px] sm:right-6 sm:w-[68px]"
+    >
+      <motion.button
+        type="button"
+        onClick={triggerSpringHop}
+        onPointerEnter={(event) => {
+          if (!enablePointerFx || event.pointerType === "touch") return;
+          triggerSpringHop();
+        }}
+        aria-label={`Погладить кисточников: ${companion.alt}`}
+        title={companion.alt}
+        style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
+        className="block w-full cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
+      >
+        <div className={entered ? "animate-companion-bob" : undefined}>
+          <img
+            src={companion.image}
+            alt=""
+            width={companion.width}
+            height={companion.height}
+            decoding="async"
+            draggable={false}
+            style={{
+              aspectRatio: `${companion.width} / ${companion.height}`,
+            }}
+            className="companion-shadow block h-auto w-full object-contain"
+          />
+        </div>
+      </motion.button>
+    </motion.div>
+  );
+}
 
 export function BioCard({
   profile,
   entered,
-  moodIndex,
   enablePointerFx,
-  audio,
-  onCycleMood,
+  music,
   onEngageChange,
 }: BioCardProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -75,22 +192,6 @@ export function BioCard({
       tiltRawY.set(0);
     }
   }, [enablePointerFx, spotOpacity, tiltRawX, tiltRawY]);
-
-  // Warm browser image cache for alternate mood frames once the user enters
-  useEffect(() => {
-    if (!entered || typeof Image === "undefined") return;
-    const preloaded: HTMLImageElement[] = [];
-    for (const mood of profile.moods.slice(1)) {
-      if (!mood.image) continue;
-      const img = new Image();
-      img.decoding = "async";
-      img.src = mood.image;
-      preloaded.push(img);
-    }
-    return () => {
-      preloaded.length = 0;
-    };
-  }, [entered, profile.moods]);
 
   useEffect(() => {
     return () => {
@@ -190,15 +291,11 @@ export function BioCard({
     }
   }, [profile.discord.tag]);
 
-  const safeMoodIndex =
-    profile.moods.length > 0 ? ((moodIndex % profile.moods.length) + profile.moods.length) % profile.moods.length : -1;
-  const activeMood = safeMoodIndex >= 0 ? profile.moods[safeMoodIndex] : null;
-  const rawDiscordUrl = profile.discord.url?.trim() ?? "";
-  const discordUrl = /^https?:\/\//i.test(rawDiscordUrl) ? rawDiscordUrl : "";
+  const discordUrl = sanitizeExternalUrl(profile.discord.url);
+  const githubUrl = sanitizeExternalUrl(profile.github?.url);
   const hasStatusText = profile.statusText.trim().length > 0;
   const hasBioText = profile.bio.trim().length > 0;
-  const audioActionBase = audio.isMuted || !audio.isPlaying ? "Включить музыку" : "Выключить звук";
-  const audioAriaLabel = audio.title ? `${audioActionBase}: ${audio.title}` : audioActionBase;
+  const avatarSrc = profile.avatar || profile.characterFull;
 
   const initialCardState = prefersReducedMotion
     ? { opacity: 0 }
@@ -211,128 +308,128 @@ export function BioCard({
       : { opacity: 1, y: 0, scale: 1 };
 
   return (
-    <motion.section
-      ref={cardRef}
-      aria-label={`Профиль ${profile.nickname}`}
-      onPointerMove={handlePointerMove}
-      onPointerEnter={handlePointerEnter}
-      onPointerLeave={handlePointerLeave}
-      onFocusCapture={() => {
-        isFocusedRef.current = true;
-        syncEngage();
-      }}
-      onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          isFocusedRef.current = false;
-          syncEngage();
-        }
-      }}
-      initial={initialCardState}
-      animate={animateCardState}
-      transition={
-        prefersReducedMotion
-          ? { duration: 0.2, ease: "easeOut" }
-          : { type: "spring", duration: 0.54, bounce: 0.12 }
-      }
-      style={
-        enablePointerFx
-          ? {
-              rotateX,
-              rotateY,
-              transformPerspective: 1100,
-            }
-          : undefined
-      }
-      className="bio-glass-surface relative z-20 w-full max-w-[416px] overflow-hidden rounded-3xl p-4 sm:p-6"
-    >
-      {/* Fine-pointer GPU-composited cursor spotlight overlay */}
-      {enablePointerFx ? (
-        <motion.div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-0 z-0 h-[560px] w-[560px] rounded-full"
-          style={{
-            x: spotX,
-            y: spotY,
-            opacity: smoothSpotOpacity,
-            background:
-              "radial-gradient(circle at center, rgba(192, 132, 252, 0.13) 0%, rgba(139, 92, 246, 0.05) 42%, transparent 72%)",
-          }}
+    <div className="relative z-20 w-full max-w-[416px]">
+      {/* Perched Brushbuddies companion resting on the card's top-right edge */}
+      {profile.companionArt ? (
+        <PerchedCompanion
+          companion={profile.companionArt}
+          entered={entered}
+          enablePointerFx={enablePointerFx}
+          prefersReducedMotion={prefersReducedMotion}
         />
       ) : null}
 
-      <div className="relative z-10 flex flex-col gap-4 sm:gap-5">
-        {/* Header: Interactive Avatar + Handle + Optional Audio Toggle */}
-        <header className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-4">
-            <button
-              type="button"
-              onClick={onCycleMood}
-              aria-label={
-                activeMood
-                  ? `Сменить кадр персонажа. Сейчас: ${activeMood.label}`
-                  : `Аватар ${profile.nickname}`
+      <motion.section
+        ref={cardRef}
+        aria-label={`Профиль ${profile.nickname}`}
+        onPointerMove={handlePointerMove}
+        onPointerEnter={handlePointerEnter}
+        onPointerLeave={handlePointerLeave}
+        onFocusCapture={() => {
+          isFocusedRef.current = true;
+          syncEngage();
+        }}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            isFocusedRef.current = false;
+            syncEngage();
+          }
+        }}
+        initial={initialCardState}
+        animate={animateCardState}
+        transition={
+          prefersReducedMotion
+            ? { duration: 0.2, ease: "easeOut" }
+            : { type: "spring", duration: 0.54, bounce: 0.12 }
+        }
+        style={
+          enablePointerFx
+            ? {
+                rotateX,
+                rotateY,
+                transformPerspective: 1100,
               }
-              className="avatar-trigger group relative shrink-0 cursor-pointer rounded-2xl bg-transparent p-0 transition-transform duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 motion-safe:active:scale-[0.96]"
-            >
-              <div className="avatar-ring relative h-[72px] w-[72px] overflow-hidden rounded-2xl border border-[#C084FC]/28 bg-[#090512] shadow-[0_8px_24px_-12px_rgba(0,0,0,0.85)] outline-1 -outline-offset-2 outline-white/10 transition-[border-color] duration-150 ease-out sm:h-20 sm:w-20">
-                <AnimatePresence mode="sync" initial={false}>
-                  <motion.div
-                    key={activeMood?.id ?? "fallback"}
-                    initial={
-                      prefersReducedMotion
-                        ? { opacity: 0 }
-                        : { opacity: 0, scale: 1.04, clipPath: "inset(0% 0% 14% 0%)" }
-                    }
-                    animate={
-                      prefersReducedMotion
-                        ? { opacity: 1 }
-                        : { opacity: 1, scale: 1, clipPath: "inset(0% 0% 0% 0%)" }
-                    }
-                    exit={
-                      prefersReducedMotion
-                        ? { opacity: 0 }
-                        : { opacity: 0, scale: 0.98 }
-                    }
-                    transition={{ duration: 0.22, ease: EASE_OUT }}
-                    className="absolute inset-0 h-full w-full"
-                  >
-                    <img
-                      src={activeMood?.image ?? profile.characterFull}
-                      alt={
-                        activeMood
-                          ? `${profile.nickname} — ${activeMood.label}`
-                          : profile.nickname
-                      }
-                      width={80}
-                      height={80}
-                      decoding="async"
-                      draggable={false}
-                      className={`h-full w-full object-cover object-top ${
-                        activeMood?.tone === "manga" ? "manga-portrait-tone" : ""
-                      }`}
-                    />
-                    {activeMood?.tone === "manga" ? (
-                      <>
-                        {/* Soft amethyst wash prevents raw B&W manga frames from flashing harsh white */}
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-[#7C3AED]/[0.18] mix-blend-multiply"
-                        />
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_36%,rgba(12,7,22,0.68)_100%)]"
-                        />
-                      </>
-                    ) : (
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_58%,rgba(12,7,22,0.34)_100%)]"
-                      />
-                    )}
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-            </button>
+            : undefined
+        }
+        className="bio-glass-surface relative z-20 w-full overflow-hidden rounded-3xl p-4 sm:p-5"
+      >
+        {/* Subtle radial-faded Witch Hat Atelier Olruggio glass etching (deferred until entered so LCP stays uncluttered) */}
+        {entered && profile.cardBackdropArt ? (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 z-0 overflow-hidden ${
+              (profile.cardBackdropTone ?? "ink") === "ink"
+                ? "opacity-[0.075] mix-blend-screen"
+                : "opacity-[0.07] mix-blend-screen"
+            }`}
+            style={{
+              maskImage:
+                "radial-gradient(ellipse 74% 72% at 86% 26%, #000 0%, rgba(0,0,0,0.46) 46%, transparent 78%)",
+              WebkitMaskImage:
+                "radial-gradient(ellipse 74% 72% at 86% 26%, #000 0%, rgba(0,0,0,0.46) 46%, transparent 78%)",
+            }}
+          >
+            {(profile.cardBackdropTone ?? "ink") === "ink" ? (
+              <img
+                src={profile.cardBackdropArt}
+                alt=""
+                width={340}
+                height={340}
+                loading="lazy"
+                fetchPriority="low"
+                decoding="async"
+                draggable={false}
+                className="absolute -top-2 -right-16 h-[300px] w-[300px] object-contain grayscale invert contrast-125 sm:-right-20 sm:h-[340px] sm:w-[340px]"
+              />
+            ) : (
+              <img
+                src={profile.cardBackdropArt}
+                alt=""
+                width={340}
+                height={340}
+                loading="lazy"
+                fetchPriority="low"
+                decoding="async"
+                draggable={false}
+                className="h-full w-full object-cover object-top"
+              />
+            )}
+          </div>
+        ) : null}
+
+        {/* Fine-pointer GPU-composited cursor spotlight overlay */}
+        {enablePointerFx ? (
+          <motion.div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 z-0 h-[560px] w-[560px] rounded-full"
+            style={{
+              x: spotX,
+              y: spotY,
+              opacity: smoothSpotOpacity,
+              background:
+                "radial-gradient(circle at center, rgba(192, 132, 252, 0.13) 0%, rgba(139, 92, 246, 0.05) 42%, transparent 72%)",
+            }}
+          />
+        ) : null}
+
+        <div className="relative z-10 flex flex-col gap-3.5 sm:gap-4">
+          {/* Header: Clean Static Portrait + Handle & Status */}
+          <header className="flex items-center gap-3.5 sm:gap-4">
+            <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-[#C084FC]/30 bg-[#090512] shadow-[0_8px_24px_-12px_rgba(0,0,0,0.85)] sm:h-[72px] sm:w-[72px]">
+              <img
+                src={avatarSrc}
+                alt={profile.nickname}
+                width={72}
+                height={72}
+                decoding="async"
+                draggable={false}
+                className="h-full w-full object-cover object-top"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_58%,rgba(12,7,22,0.36)_100%)]"
+              />
+            </div>
 
             <div className="min-w-0">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -352,112 +449,90 @@ export function BioCard({
                 </p>
               ) : null}
             </div>
-          </div>
+          </header>
 
-          {/* Optional audio control — only rendered when profile.audio.src is configured */}
-          {audio.hasAudio ? (
-            <button
-              type="button"
-              onClick={audio.toggleAudio}
-              aria-label={audioAriaLabel}
-              title={audioAriaLabel}
-              aria-pressed={!audio.isMuted && audio.isPlaying}
-              className="interactive-pill touch-icon-btn flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[#C2B7D9]"
-            >
-              {audio.isMuted || !audio.isPlaying ? (
-                <VolumeX className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Volume2 className="h-4 w-4 text-[#C084FC]" aria-hidden="true" />
-              )}
-            </button>
+          {/* Short personal bio */}
+          {hasBioText ? (
+            <p className="text-sm leading-relaxed text-[#D0C8E1]">{profile.bio}</p>
           ) : null}
-        </header>
 
-        {/* Short personal bio */}
-        {hasBioText ? (
-          <p className="text-sm leading-relaxed text-[#D0C8E1]">{profile.bio}</p>
-        ) : null}
-
-        {/* Contact links */}
-        <nav aria-label="Ссылки и контакты" className="flex flex-col gap-3">
-          {/* Discord: click-to-copy + optional external link */}
-          <div className="flex items-stretch gap-2">
-            <button
-              type="button"
-              onClick={handleCopyDiscord}
-              title={profile.discord.hint}
-              aria-label={`Скопировать Discord: ${profile.discord.tag}`}
-              className="interactive-row group flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left sm:py-3.5"
-            >
-              <span className="flex min-w-0 items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
-                  <DiscordIcon className="h-5 w-5" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-sm font-semibold text-[#F4F0FA]">
-                    {profile.discord.label}
-                  </span>
-                  <span className="font-mono-meta block truncate text-xs text-[#B2A7C8]">
-                    {profile.discord.tag}
-                  </span>
-                </span>
-              </span>
-
-              {/* Fixed-slot Copy/Check swap prevents row width jitter on click */}
-              <span
-                aria-hidden="true"
-                className="inline-grid h-4 w-4 shrink-0 place-items-center text-[#9B8FB6]"
-              >
-                <Copy
-                  className={`col-start-1 row-start-1 h-4 w-4 transition-[opacity,transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] ${
-                    copiedDiscord ? "opacity-0 motion-safe:scale-75" : "scale-100 opacity-100"
-                  }`}
-                />
-                <Check
-                  className={`col-start-1 row-start-1 h-4 w-4 text-[#C084FC] transition-[opacity,transform] duration-150 ease-out ${
-                    copiedDiscord ? "scale-100 opacity-100" : "opacity-0 motion-safe:scale-75"
-                  }`}
-                />
-              </span>
-            </button>
-
-            {discordUrl ? (
-              <a
-                href={discordUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Открыть профиль Discord"
-                className="interactive-row group flex w-12 shrink-0 items-center justify-center rounded-2xl text-[#B2A7C8] hover:text-[#F4F0FA]"
-              >
-                <ArrowUpRight
-                  className="h-4 w-4 transition-[transform,color] duration-150 ease-out motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
-                  aria-hidden="true"
-                />
-              </a>
-            ) : null}
-          </div>
-
-          {/* External contacts: Telegram & FunPay */}
-          {profile.links.map((link) => {
-            const Icon = link.id === "telegram" ? TelegramIcon : FunPayIcon;
-            return (
-              <a
-                key={link.id}
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="interactive-row group flex items-center justify-between gap-3 rounded-2xl px-4 py-3 sm:py-3.5"
+          {/* Contact links */}
+          <nav aria-label="Ссылки и контакты" className="flex flex-col gap-2 sm:gap-2.5">
+            {/* Discord: click-to-copy + optional external link */}
+            <div className="flex items-stretch gap-2">
+              <button
+                type="button"
+                onClick={handleCopyDiscord}
+                title={profile.discord.hint}
+                aria-label={`Скопировать Discord: ${profile.discord.tag}`}
+                className="interactive-row group flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left"
               >
                 <span className="flex min-w-0 items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
-                    <Icon className="h-5 w-5" />
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
+                    <DiscordIcon className="h-[18px] w-[18px]" />
                   </span>
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold text-[#F4F0FA]">
-                      {link.label}
+                      {profile.discord.label}
                     </span>
-                    <span className="block truncate text-xs text-[#B2A7C8]">
-                      {link.handle}
+                    <span className="font-mono-meta block truncate text-xs text-[#B2A7C8]">
+                      {profile.discord.tag}
+                    </span>
+                  </span>
+                </span>
+
+                {/* Fixed-slot Copy/Check swap prevents row width jitter on click */}
+                <span
+                  aria-hidden="true"
+                  className="inline-grid h-4 w-4 shrink-0 place-items-center text-[#9B8FB6]"
+                >
+                  <Copy
+                    className={`col-start-1 row-start-1 h-4 w-4 transition-[opacity,transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] ${
+                      copiedDiscord ? "opacity-0 motion-safe:scale-75" : "scale-100 opacity-100"
+                    }`}
+                  />
+                  <Check
+                    className={`col-start-1 row-start-1 h-4 w-4 text-[#C084FC] transition-[opacity,transform] duration-150 ease-out ${
+                      copiedDiscord ? "scale-100 opacity-100" : "opacity-0 motion-safe:scale-75"
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {discordUrl ? (
+                <a
+                  href={discordUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Открыть профиль Discord"
+                  className="interactive-row group flex w-12 shrink-0 items-center justify-center rounded-2xl text-[#B2A7C8] hover:text-[#F4F0FA]"
+                >
+                  <ArrowUpRight
+                    className="h-4 w-4 transition-[transform,color] duration-150 ease-out motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
+                    aria-hidden="true"
+                  />
+                </a>
+              ) : null}
+            </div>
+
+            {/* Optional GitHub profile link */}
+            {profile.github && githubUrl ? (
+              <a
+                href={githubUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="interactive-row group flex items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
+                    <GitHubIcon className="h-[18px] w-[18px]" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-[#F4F0FA]">
+                      {profile.github.label}
+                    </span>
+                    <span className="font-mono-meta block truncate text-xs text-[#B2A7C8]">
+                      {profile.github.handle}
                     </span>
                   </span>
                 </span>
@@ -467,50 +542,48 @@ export function BioCard({
                   aria-hidden="true"
                 />
               </a>
-            );
-          })}
-        </nav>
-
-        {/* Footer: Compact mood frame switcher */}
-        {activeMood ? (
-          <footer className="flex items-center justify-between gap-3 border-t border-[#C084FC]/[0.12] pt-4">
-            <div className="flex min-w-0 items-center gap-3">
-              {profile.moods.length > 1 ? (
-                <div className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
-                  {profile.moods.map((mood, idx) => (
-                    <span
-                      key={mood.id}
-                      className={`h-1.5 w-1.5 rounded-full bg-[#C084FC] transition-[transform,opacity] duration-150 ease-out ${
-                        idx === safeMoodIndex
-                          ? "scale-125 opacity-100"
-                          : "scale-90 opacity-25"
-                      }`}
-                    />
-                  ))}
-                </div>
-              ) : null}
-              <div className="min-w-0 leading-snug">
-                <span className="block truncate text-xs font-medium text-[#E8E1F5]">
-                  {activeMood.label}
-                </span>
-                <span className="block truncate text-xs text-[#9B8FB6]">
-                  {activeMood.caption}
-                </span>
-              </div>
-            </div>
-
-            {profile.moods.length > 1 ? (
-              <button
-                type="button"
-                onClick={onCycleMood}
-                className="interactive-pill touch-pill-btn inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center rounded-xl px-4 text-xs font-medium text-[#DBD2EC]"
-              >
-                <span>{profile.moodActionLabel}</span>
-              </button>
             ) : null}
-          </footer>
-        ) : null}
-      </div>
-    </motion.section>
+
+            {/* External contacts: Telegram & FunPay */}
+            {profile.links.map((link) => {
+              const safeLinkUrl = sanitizeExternalUrl(link.url);
+              if (!safeLinkUrl) return null;
+              const Icon = link.id === "telegram" ? TelegramIcon : FunPayIcon;
+              return (
+                <a
+                  key={link.id}
+                  href={safeLinkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="interactive-row group flex items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5"
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
+                      <Icon className="h-[18px] w-[18px]" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-[#F4F0FA]">
+                        {link.label}
+                      </span>
+                      <span className="block truncate text-xs text-[#B2A7C8]">
+                        {link.handle}
+                      </span>
+                    </span>
+                  </span>
+
+                  <ArrowUpRight
+                    className="h-4 w-4 shrink-0 text-[#9B8FB6] transition-[transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
+                    aria-hidden="true"
+                  />
+                </a>
+              );
+            })}
+          </nav>
+
+          {/* Compact integrated music player (standby or active playlist mode) */}
+          <MusicPlayer player={music} />
+        </div>
+      </motion.section>
+    </div>
   );
 }
