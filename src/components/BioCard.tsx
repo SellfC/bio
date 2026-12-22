@@ -5,17 +5,21 @@ import {
   useMotionValue,
   useSpring,
   type AnimationPlaybackControls,
+  type MotionValue,
 } from "framer-motion";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
 import { toast } from "sonner";
 import {
+  curatedArt,
   sanitizeExternalUrl,
   type CompanionArtConfig,
   type ProfileConfig,
 } from "../config/profile";
 import { copyToClipboard } from "../lib/clipboard";
+import { emitBurstFromElement } from "../lib/magicFxBus";
 import type { MusicPlayerState } from "../hooks/useMusicPlayer";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { BrushbuddiesRig } from "./BrushbuddiesRig";
 import { DiscordIcon, FunPayIcon, GitHubIcon, TelegramIcon } from "./icons/BrandIcons";
 import { MusicPlayer } from "./MusicPlayer";
 
@@ -24,6 +28,8 @@ interface BioCardProps {
   entered: boolean;
   enablePointerFx: boolean;
   music: MusicPlayerState;
+  pointerX?: MotionValue<number>;
+  pointerY?: MotionValue<number>;
   onEngageChange: (engaged: boolean) => void;
 }
 
@@ -34,23 +40,35 @@ const SPOTLIGHT_HALF_SIZE = 280;
 interface PerchedCompanionProps {
   companion: CompanionArtConfig;
   entered: boolean;
+  isCardEngaged: boolean;
+  pointerX?: MotionValue<number>;
+  pointerY?: MotionValue<number>;
+  tiltY?: MotionValue<number>;
   enablePointerFx: boolean;
   prefersReducedMotion: boolean;
 }
 
 /**
- * Interactive perched Brushbuddies companion with interruptible <=2-keyframe spring response (G3).
+ * Interactive perched Brushbuddies companion mounted inside BioCard's 3D tilt stage
+ * with interruptible <=2-keyframe spring response (G3).
  */
 function PerchedCompanion({
   companion,
   entered,
+  isCardEngaged,
+  pointerX,
+  pointerY,
+  tiltY,
   enablePointerFx,
   prefersReducedMotion,
 }: PerchedCompanionProps) {
   const hopY = useMotionValue(0);
   const hopRotate = useMotionValue(0);
   const tapCountRef = useRef(0);
+  const [tapCount, setTapCount] = useState(0);
+  const [rigActive, setRigActive] = useState(false);
   const controlsRef = useRef<AnimationPlaybackControls[]>([]);
+  const useAnimatedRig = companion.image === curatedArt.brushbuddiesPair;
 
   const stopActiveAnimations = useCallback(() => {
     for (const ctrl of controlsRef.current) {
@@ -73,6 +91,7 @@ function PerchedCompanion({
     if (prefersReducedMotion) return;
     stopActiveAnimations();
     tapCountRef.current += 1;
+    setTapCount((prev) => prev + 1);
     const tiltDir = tapCountRef.current % 2 === 0 ? -1 : 1;
 
     // Two-keyframe velocity impulse from live state (framer-motion v12 spring constraint G3)
@@ -120,11 +139,17 @@ function PerchedCompanion({
           ? { duration: 0.2, ease: "easeOut" }
           : { type: "spring", stiffness: 210, damping: 20, mass: 0.75, delay: 0.22 }
       }
-      className="absolute -top-[44px] right-4 z-30 w-[58px] select-none sm:-top-[52px] sm:right-6 sm:w-[68px]"
+      style={enablePointerFx ? { z: 18 } : undefined}
+      className="absolute -top-[46px] right-4 z-30 w-[62px] select-none sm:-top-[56px] sm:right-6 sm:w-[74px] lg:-top-[62px] lg:right-7 lg:w-[82px]"
     >
       <motion.button
         type="button"
-        onClick={triggerSpringHop}
+        onClick={(event) => {
+          triggerSpringHop();
+          if (!prefersReducedMotion) {
+            emitBurstFromElement(event.currentTarget, "mixed", 12);
+          }
+        }}
         onPointerEnter={(event) => {
           if (!enablePointerFx || event.pointerType === "touch") return;
           triggerSpringHop();
@@ -134,19 +159,37 @@ function PerchedCompanion({
         style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
         className="block w-full cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
       >
-        <div className={entered ? "animate-companion-bob" : undefined}>
-          <img
-            src={companion.image}
-            alt=""
-            width={companion.width}
-            height={companion.height}
-            decoding="async"
-            draggable={false}
-            style={{
-              aspectRatio: `${companion.width} / ${companion.height}`,
-            }}
-            className="companion-shadow block h-auto w-full object-contain"
-          />
+        <div className={entered && !rigActive ? "animate-companion-bob" : undefined}>
+          {useAnimatedRig ? (
+            <BrushbuddiesRig
+              fallbackSrc={companion.image}
+              alt=""
+              width={companion.width}
+              height={companion.height}
+              entered={entered}
+              isCardEngaged={isCardEngaged}
+              tapCount={tapCount}
+              pointerX={pointerX}
+              pointerY={pointerY}
+              tiltY={tiltY}
+              enablePointerFx={enablePointerFx}
+              prefersReducedMotion={prefersReducedMotion}
+              onRigStateChange={setRigActive}
+            />
+          ) : (
+            <img
+              src={companion.image}
+              alt=""
+              width={companion.width}
+              height={companion.height}
+              decoding="async"
+              draggable={false}
+              style={{
+                aspectRatio: `${companion.width} / ${companion.height}`,
+              }}
+              className="companion-shadow block h-auto w-full object-contain"
+            />
+          )}
         </div>
       </motion.button>
     </motion.div>
@@ -158,6 +201,8 @@ export function BioCard({
   entered,
   enablePointerFx,
   music,
+  pointerX,
+  pointerY,
   onEngageChange,
 }: BioCardProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -167,9 +212,12 @@ export function BioCard({
   const isHoveredRef = useRef(false);
   const isFocusedRef = useRef(false);
   const [copiedDiscord, setCopiedDiscord] = useState(false);
+  const [cardEngaged, setCardEngaged] = useState(false);
 
   const syncEngage = useCallback(() => {
-    onEngageChange(isHoveredRef.current || isFocusedRef.current);
+    const next = isHoveredRef.current || isFocusedRef.current;
+    setCardEngaged(next);
+    onEngageChange(next);
   }, [onEngageChange]);
 
   // Compositor-only cursor-tracked amethyst spotlight (transform translate, zero per-frame gradient repaint)
@@ -257,39 +305,46 @@ export function BioCard({
     [spotOpacity, syncEngage, tiltRawX, tiltRawY],
   );
 
-  const handleCopyDiscord = useCallback(async () => {
-    const attemptId = ++copyAttemptRef.current;
-    const ok = await copyToClipboard(profile.discord.tag);
-    // Ignore stale async results if the user triggered a newer copy attempt
-    if (attemptId !== copyAttemptRef.current) return;
+  const handleCopyDiscord = useCallback(
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
+      const targetBtn = event.currentTarget;
+      const attemptId = ++copyAttemptRef.current;
+      const ok = await copyToClipboard(profile.discord.tag);
+      // Ignore stale async results if the user triggered a newer copy attempt
+      if (attemptId !== copyAttemptRef.current) return;
 
-    if (ok) {
-      setCopiedDiscord(true);
-      toast.success("Discord скопирован", {
-        id: "discord-copy",
-        description: profile.discord.tag,
-        duration: 2400,
-      });
+      if (ok) {
+        setCopiedDiscord(true);
+        if (!prefersReducedMotion) {
+          emitBurstFromElement(targetBtn, "amethyst", 10);
+        }
+        toast.success("Discord скопирован", {
+          id: "discord-copy",
+          description: profile.discord.tag,
+          duration: 2400,
+        });
 
-      if (copyResetTimerRef.current !== null) {
-        window.clearTimeout(copyResetTimerRef.current);
-      }
-      copyResetTimerRef.current = window.setTimeout(() => {
+        if (copyResetTimerRef.current !== null) {
+          window.clearTimeout(copyResetTimerRef.current);
+        }
+        copyResetTimerRef.current = window.setTimeout(() => {
+          setCopiedDiscord(false);
+        }, 1800);
+      } else {
+        if (copyResetTimerRef.current !== null) {
+          window.clearTimeout(copyResetTimerRef.current);
+          copyResetTimerRef.current = null;
+        }
         setCopiedDiscord(false);
-      }, 1800);
-    } else {
-      if (copyResetTimerRef.current !== null) {
-        window.clearTimeout(copyResetTimerRef.current);
-        copyResetTimerRef.current = null;
+        toast.error("Не удалось скопировать", {
+          id: "discord-copy",
+          description: `Скопируйте вручную: ${profile.discord.tag}`,
+          duration: 3400,
+        });
       }
-      setCopiedDiscord(false);
-      toast.error("Не удалось скопировать", {
-        id: "discord-copy",
-        description: `Скопируйте вручную: ${profile.discord.tag}`,
-        duration: 3400,
-      });
-    }
-  }, [profile.discord.tag]);
+    },
+    [prefersReducedMotion, profile.discord.tag],
+  );
 
   const discordUrl = sanitizeExternalUrl(profile.discord.url);
   const githubUrl = sanitizeExternalUrl(profile.github?.url);
@@ -308,18 +363,42 @@ export function BioCard({
       : { opacity: 1, y: 0, scale: 1 };
 
   return (
-    <div className="relative z-20 w-full max-w-[416px]">
-      {/* Perched Brushbuddies companion resting on the card's top-right edge */}
+    <motion.div
+      data-testid="bio-card-3d-stage"
+      initial={initialCardState}
+      animate={animateCardState}
+      transition={
+        prefersReducedMotion
+          ? { duration: 0.2, ease: "easeOut" }
+          : { type: "spring", duration: 0.54, bounce: 0.12 }
+      }
+      style={
+        enablePointerFx
+          ? {
+              rotateX,
+              rotateY,
+              transformPerspective: 1100,
+              transformStyle: "preserve-3d",
+            }
+          : undefined
+      }
+      className="relative z-20 w-full max-w-[440px] md:max-w-[468px] lg:max-w-[520px]"
+    >
+      {/* Perched Brushbuddies physically attached to the tilting 3D card stage */}
       {profile.companionArt ? (
         <PerchedCompanion
           companion={profile.companionArt}
           entered={entered}
+          isCardEngaged={cardEngaged}
+          pointerX={pointerX}
+          pointerY={pointerY}
+          tiltY={rotateY}
           enablePointerFx={enablePointerFx}
           prefersReducedMotion={prefersReducedMotion}
         />
       ) : null}
 
-      <motion.section
+      <section
         ref={cardRef}
         aria-label={`Профиль ${profile.nickname}`}
         onPointerMove={handlePointerMove}
@@ -335,23 +414,7 @@ export function BioCard({
             syncEngage();
           }
         }}
-        initial={initialCardState}
-        animate={animateCardState}
-        transition={
-          prefersReducedMotion
-            ? { duration: 0.2, ease: "easeOut" }
-            : { type: "spring", duration: 0.54, bounce: 0.12 }
-        }
-        style={
-          enablePointerFx
-            ? {
-                rotateX,
-                rotateY,
-                transformPerspective: 1100,
-              }
-            : undefined
-        }
-        className="bio-glass-surface relative z-20 w-full overflow-hidden rounded-3xl p-4 sm:p-5"
+        className="bio-glass-surface bio-card-sheen relative z-20 w-full overflow-hidden rounded-3xl p-5 sm:p-6 lg:p-7"
       >
         {/* Subtle radial-faded Witch Hat Atelier Olruggio glass etching (deferred until entered so LCP stays uncluttered) */}
         {entered && profile.cardBackdropArt ? (
@@ -544,46 +607,53 @@ export function BioCard({
               </a>
             ) : null}
 
-            {/* External contacts: Telegram & FunPay */}
-            {profile.links.map((link) => {
-              const safeLinkUrl = sanitizeExternalUrl(link.url);
-              if (!safeLinkUrl) return null;
-              const Icon = link.id === "telegram" ? TelegramIcon : FunPayIcon;
-              return (
-                <a
-                  key={link.id}
-                  href={safeLinkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="interactive-row group flex items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5"
-                >
-                  <span className="flex min-w-0 items-center gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
-                      <Icon className="h-[18px] w-[18px]" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-[#F4F0FA]">
-                        {link.label}
+            {/* External contacts: Telegram & FunPay in balanced 2-col grid on sm+ */}
+            {profile.links.length > 0 ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5">
+                {profile.links.map((link) => {
+                  const safeLinkUrl = sanitizeExternalUrl(link.url);
+                  if (!safeLinkUrl) return null;
+                  const Icon = link.id === "telegram" ? TelegramIcon : FunPayIcon;
+                  const spanSingle = profile.links.length === 1;
+                  return (
+                    <a
+                      key={link.id}
+                      href={safeLinkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`interactive-row group flex min-w-0 items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 ${
+                        spanSingle ? "sm:col-span-2" : ""
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
+                          <Icon className="h-[18px] w-[18px]" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-semibold text-[#F4F0FA]">
+                            {link.label}
+                          </span>
+                          <span className="block truncate text-xs text-[#B2A7C8]">
+                            {link.handle}
+                          </span>
+                        </span>
                       </span>
-                      <span className="block truncate text-xs text-[#B2A7C8]">
-                        {link.handle}
-                      </span>
-                    </span>
-                  </span>
 
-                  <ArrowUpRight
-                    className="h-4 w-4 shrink-0 text-[#9B8FB6] transition-[transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
-                    aria-hidden="true"
-                  />
-                </a>
-              );
-            })}
+                      <ArrowUpRight
+                        className="h-4 w-4 shrink-0 text-[#9B8FB6] transition-[transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
+                        aria-hidden="true"
+                      />
+                    </a>
+                  );
+                })}
+              </div>
+            ) : null}
           </nav>
 
           {/* Compact integrated music player (standby or active playlist mode) */}
           <MusicPlayer player={music} />
         </div>
-      </motion.section>
-    </div>
+      </section>
+    </motion.div>
   );
 }

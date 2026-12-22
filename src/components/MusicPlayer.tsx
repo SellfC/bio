@@ -67,17 +67,23 @@ export function MusicPlayer({ player }: MusicPlayerProps) {
       data-player-mode={isStandby ? "standby" : "active"}
       className="border-t border-[#C084FC]/[0.12] pt-3.5"
     >
-      <div className="grid grid-cols-[auto_1fr] items-center gap-x-2.5 gap-y-2 rounded-2xl border border-[#C084FC]/[0.14] bg-[#0B0616]/72 p-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3 sm:gap-y-2 sm:p-3">
+      <div
+        className={`grid grid-cols-[auto_1fr] items-center gap-x-2.5 gap-y-2 rounded-2xl border p-2.5 transition-[border-color,background-color,box-shadow] duration-200 ease-out sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-3 sm:gap-y-2 sm:p-3 ${
+          isAudiblyPlaying
+            ? "border-[#C084FC]/28 bg-[#0E081D]/84 shadow-[0_0_24px_-12px_rgba(139,92,246,0.45)]"
+            : "border-[#C084FC]/[0.14] bg-[#0B0616]/72"
+        }`}
+      >
         {/* Track info: full width on narrow mobile (zero truncation), col 1 row 1 on sm+ */}
         <div className="order-1 col-span-2 flex min-w-0 items-center gap-2.5 sm:col-span-1">
-          <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-[#C084FC]/22 bg-[#090512] shadow-[0_6px_18px_-10px_rgba(0,0,0,0.85)]">
+          <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-[#C084FC]/22 bg-[#090512] shadow-[0_6px_18px_-10px_rgba(0,0,0,0.85)] sm:h-11 sm:w-11">
             {currentTrack.resolvedCover ? (
               <img
                 src={currentTrack.resolvedCover}
                 alt=""
                 aria-hidden="true"
-                width={40}
-                height={40}
+                width={44}
+                height={44}
                 decoding="async"
                 draggable={false}
                 className={`h-full w-full object-cover transition-opacity duration-200 ease-out ${

@@ -8,7 +8,8 @@ import {
   type MotionValue,
 } from "framer-motion";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { AnimatedCharacter } from "./AnimatedCharacter";
+import { emitBurstFromElement } from "../lib/magicFxBus";
+import { OlruggioRig } from "./OlruggioRig";
 
 interface CharacterStageProps {
   entered: boolean;
@@ -29,7 +30,6 @@ const SPRING_ENGAGE = { stiffness: 260, damping: 24, mass: 0.7 };
 export function CharacterStage({
   entered,
   imageSrc,
-  weightsSrc,
   alt,
   isEngaged,
   nudgeCount,
@@ -43,7 +43,7 @@ export function CharacterStage({
   const isHoveredRef = useRef(false);
   const isFocusedRef = useRef(false);
   const [isLocalEngaged, setIsLocalEngaged] = useState(false);
-  const [webglActive, setWebglActive] = useState(false);
+  const [rigActive, setRigActive] = useState(false);
 
   const syncLocalEngage = useCallback(() => {
     setIsLocalEngaged(isHoveredRef.current || isFocusedRef.current);
@@ -145,7 +145,7 @@ export function CharacterStage({
 
   return (
     <motion.div
-      className="relative z-10 -mb-2 flex w-[152px] shrink-0 select-none justify-center sm:-mb-3 sm:w-[180px] md:z-10 md:mr-3 md:mb-0 md:w-[256px] md:self-end lg:mr-4 lg:w-[296px]"
+      className="relative z-10 -mb-2 flex w-[172px] shrink-0 select-none justify-center sm:-mb-3 sm:w-[204px] md:z-10 md:mb-0 md:w-[300px] md:self-end lg:w-[390px] xl:w-[440px]"
       initial={entranceInitial}
       animate={entranceAnimate}
       transition={
@@ -214,7 +214,12 @@ export function CharacterStage({
           >
             <button
               type="button"
-              onClick={onInteract}
+              onClick={(event) => {
+                if (!prefersReducedMotion) {
+                  emitBurstFromElement(event.currentTarget, "mixed", 16);
+                }
+                onInteract();
+              }}
               onPointerEnter={(event) => {
                 if (event.pointerType === "touch") return;
                 isHoveredRef.current = true;
@@ -236,17 +241,16 @@ export function CharacterStage({
               aria-label="Взаимодействовать с персонажем"
               className="group relative block w-full cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
             >
-              {/* Live WebGL mesh handles anatomical breathing when active; fallback static img uses gentle CSS breath */}
-              <div className={entered && !webglActive ? "animate-character-breathe" : undefined}>
+              {/* Live multi-layer Canvas2D rig handles breathing & physics when active; fallback static img uses gentle CSS breath */}
+              <div className={entered && !rigActive ? "animate-character-breathe" : undefined}>
                 <div className="character-rim-shadow">
                   <div
                     className={`aspect-[563/889] w-full ${
                       entered ? "character-reveal-enter" : "character-reveal-hidden"
                     }`}
                   >
-                    <AnimatedCharacter
-                      imageSrc={imageSrc}
-                      weightsSrc={weightsSrc}
+                    <OlruggioRig
+                      fallbackSrc={imageSrc}
                       alt={alt}
                       width={563}
                       height={889}
@@ -258,7 +262,7 @@ export function CharacterStage({
                       enablePointerFx={enableParallax}
                       prefersReducedMotion={prefersReducedMotion}
                       className="character-mask-fade"
-                      onWebglStateChange={setWebglActive}
+                      onRigStateChange={setRigActive}
                     />
                   </div>
                 </div>

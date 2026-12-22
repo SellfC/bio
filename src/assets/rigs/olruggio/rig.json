@@ -1,0 +1,84 @@
+{
+  "id": "olruggio",
+  "width": 563,
+  "height": 889,
+  "bones": [
+    {
+      "id": "00_legs",
+      "label": "Ноги и низ плаща",
+      "parent": null,
+      "zIndex": 10,
+      "pivotX": 0.56,
+      "pivotY": 0.96,
+      "minDeg": -2,
+      "maxDeg": 2,
+      "parallax": 0.15
+    },
+    {
+      "id": "01_torso",
+      "label": "Торс и воротник",
+      "parent": "00_legs",
+      "zIndex": 20,
+      "pivotX": 0.54,
+      "pivotY": 0.3,
+      "minDeg": -5,
+      "maxDeg": 5,
+      "parallax": 0.45
+    },
+    {
+      "id": "02_head",
+      "label": "Голова и лицо",
+      "parent": "01_torso",
+      "zIndex": 30,
+      "pivotX": 0.76,
+      "pivotY": 0.2,
+      "minDeg": -8,
+      "maxDeg": 8,
+      "parallax": 0.9
+    },
+    {
+      "id": "03_hair",
+      "label": "Волосы и чёлка",
+      "parent": "02_head",
+      "zIndex": 40,
+      "pivotX": 0.86,
+      "pivotY": 0.08,
+      "minDeg": -10,
+      "maxDeg": 10,
+      "parallax": 1.0
+    },
+    {
+      "id": "04_arm_l",
+      "label": "Левая рука и рукав",
+      "parent": "01_torso",
+      "zIndex": 25,
+      "pivotX": 0.44,
+      "pivotY": 0.09,
+      "minDeg": -7,
+      "maxDeg": 7,
+      "parallax": 0.55
+    },
+    {
+      "id": "05_arm_r",
+      "label": "Правый рукав и кисточки",
+      "parent": "01_torso",
+      "zIndex": 26,
+      "pivotX": 0.74,
+      "pivotY": 0.25,
+      "minDeg": -9,
+      "maxDeg": 9,
+      "parallax": 0.72
+    },
+    {
+      "id": "06_cloak",
+      "label": "Задний плащ",
+      "parent": "01_torso",
+      "zIndex": 15,
+      "pivotX": 0.36,
+      "pivotY": 0.26,
+      "minDeg": -9,
+      "maxDeg": 9,
+      "parallax": -0.35
+    }
+  ]
+}

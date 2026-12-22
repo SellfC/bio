@@ -4,4 +4,5 @@ dist/
 *.local
 scripts/_cutout_preview*.png
 scripts/_brushbuddies_preview*.png
+rig-work/
 coverage/

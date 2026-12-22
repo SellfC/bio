@@ -9,14 +9,18 @@ import {
 } from "framer-motion";
 import { ArrowDown } from "lucide-react";
 import { Toaster } from "sonner";
+import { ArcaneSigilBackdrop } from "./components/ArcaneSigilBackdrop";
 import { BioCard } from "./components/BioCard";
 import { CharacterStage } from "./components/CharacterStage";
 import { EnterCurtain } from "./components/EnterCurtain";
+import { MagicAtmosphereCanvas } from "./components/MagicAtmosphereCanvas";
 import { ProjectsSection } from "./components/ProjectsSection";
+import { SlidingTabIndicator } from "./components/SlidingTabIndicator";
 import { profile as defaultProfile, type ProfileConfig } from "./config/profile";
 import { useFinePointer } from "./hooks/useFinePointer";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useMusicPlayer } from "./hooks/useMusicPlayer";
+import { emitMagicBurst } from "./lib/magicFxBus";
 
 interface AppProps {
   config?: ProfileConfig;
@@ -33,6 +37,10 @@ export function App({ config = defaultProfile }: AppProps) {
 
   const heroRef = useRef<HTMLElement | null>(null);
   const projectsSentinelRef = useRef<HTMLDivElement | null>(null);
+  const navListRef = useRef<HTMLDivElement | null>(null);
+  const programmaticTargetRef = useRef<"profile" | "projects" | null>(null);
+  const scrollLockTimerRef = useRef<number | null>(null);
+  const scrollEndCleanupRef = useRef<(() => void) | null>(null);
 
   const isFinePointer = useFinePointer();
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -58,6 +66,7 @@ export function App({ config = defaultProfile }: AppProps) {
   const ambientProjectsOpacity = useTransform(smoothHeroScroll, [0.22, 0.92], [0, 0.88]);
   const heroStageY = useTransform(smoothHeroScroll, [0, 1], [0, -28]);
   const heroStageOpacity = useTransform(smoothHeroScroll, [0.25, 0.98], [1, 0.28]);
+  const sigilScrollOpacity = useTransform(smoothHeroScroll, [0.18, 0.85], [1, 0]);
   const scrollCueOpacity = useTransform(smoothHeroScroll, [0, 0.24], [1, 0]);
   const scrollCueY = useTransform(smoothHeroScroll, [0, 0.24], [0, -10]);
   const seamScaleX = useTransform(smoothHeroScroll, [0.06, 0.72], [0.32, 1]);
@@ -110,7 +119,49 @@ export function App({ config = defaultProfile }: AppProps) {
     };
   }, [enablePointerFx, entered, pointerX, pointerY]);
 
-  // Track active nav section with IntersectionObserver (zero scroll-handler setState)
+  const releaseScrollLock = useCallback(() => {
+    programmaticTargetRef.current = null;
+    if (scrollLockTimerRef.current !== null) {
+      window.clearTimeout(scrollLockTimerRef.current);
+      scrollLockTimerRef.current = null;
+    }
+    if (scrollEndCleanupRef.current) {
+      scrollEndCleanupRef.current();
+      scrollEndCleanupRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const cancelLockOnUserScroll = () => {
+      if (programmaticTargetRef.current !== null) {
+        releaseScrollLock();
+      }
+    };
+    const cancelOnScrollKey = (event: KeyboardEvent) => {
+      if (
+        event.key === "ArrowUp" ||
+        event.key === "ArrowDown" ||
+        event.key === "PageUp" ||
+        event.key === "PageDown" ||
+        event.key === "Home" ||
+        event.key === "End" ||
+        event.key === " "
+      ) {
+        cancelLockOnUserScroll();
+      }
+    };
+    window.addEventListener("wheel", cancelLockOnUserScroll, { passive: true });
+    window.addEventListener("touchstart", cancelLockOnUserScroll, { passive: true });
+    window.addEventListener("keydown", cancelOnScrollKey, { passive: true });
+    return () => {
+      window.removeEventListener("wheel", cancelLockOnUserScroll);
+      window.removeEventListener("touchstart", cancelLockOnUserScroll);
+      window.removeEventListener("keydown", cancelOnScrollKey);
+      releaseScrollLock();
+    };
+  }, [releaseScrollLock]);
+
+  // Track active nav section with IntersectionObserver (respects programmatic scroll-spy lock)
   useEffect(() => {
     if (!hasProjects) {
       setActiveSection("profile");
@@ -125,7 +176,15 @@ export function App({ config = defaultProfile }: AppProps) {
       (entries) => {
         const latest = entries[entries.length - 1];
         if (!latest) return;
-        setActiveSection(latest.isIntersecting ? "projects" : "profile");
+        const nextSection: "profile" | "projects" = latest.isIntersecting ? "projects" : "profile";
+        if (programmaticTargetRef.current !== null) {
+          if (nextSection === programmaticTargetRef.current) {
+            releaseScrollLock();
+            setActiveSection(nextSection);
+          }
+          return;
+        }
+        setActiveSection(nextSection);
       },
       {
         rootMargin: "-18% 0px -28% 0px",
@@ -135,12 +194,47 @@ export function App({ config = defaultProfile }: AppProps) {
 
     observer.observe(target);
     return () => observer.disconnect();
-  }, [hasProjects]);
+  }, [hasProjects, releaseScrollLock]);
+
+  const navigateToSection = useCallback(
+    (target: "profile" | "projects", event?: React.MouseEvent<HTMLAnchorElement>) => {
+      event?.preventDefault();
+      releaseScrollLock();
+      programmaticTargetRef.current = target;
+      setActiveSection(target);
+
+      const onScrollEnd = () => releaseScrollLock();
+      window.addEventListener("scrollend", onScrollEnd, { once: true });
+      scrollEndCleanupRef.current = () => window.removeEventListener("scrollend", onScrollEnd);
+      scrollLockTimerRef.current = window.setTimeout(releaseScrollLock, 650);
+
+      const behavior: ScrollBehavior = prefersReducedMotion ? "auto" : "smooth";
+      if (target === "profile") {
+        if (typeof window.scrollTo === "function") {
+          window.scrollTo({ top: 0, behavior });
+        }
+      } else {
+        const projectsEl = document.getElementById("projects");
+        if (projectsEl && typeof projectsEl.scrollIntoView === "function") {
+          projectsEl.scrollIntoView({ behavior, block: "start" });
+        }
+      }
+    },
+    [prefersReducedMotion, releaseScrollLock],
+  );
 
   const handleEnter = useCallback(() => {
     setEntered(true);
     startOnEnter();
-  }, [startOnEnter]);
+    if (!prefersReducedMotion) {
+      emitMagicBurst({
+        x: (window.innerWidth || 1280) * 0.5,
+        y: (window.innerHeight || 720) * 0.48,
+        palette: "mixed",
+        count: 22,
+      });
+    }
+  }, [prefersReducedMotion, startOnEnter]);
 
   const handleCharacterInteract = useCallback(() => {
     setNudgeCount((prev) => prev + 1);
@@ -190,6 +284,23 @@ export function App({ config = defaultProfile }: AppProps) {
           />
         ) : null}
 
+        <ArcaneSigilBackdrop
+          pointerX={pointerX}
+          pointerY={pointerY}
+          enablePointerFx={enablePointerFx}
+          scrollY={ambientHeroY}
+          scrollOpacity={sigilScrollOpacity}
+          entered={entered}
+        />
+
+        <MagicAtmosphereCanvas
+          pointerX={pointerX}
+          pointerY={pointerY}
+          enablePointerFx={enablePointerFx}
+          isMusicPlaying={music.isPlaying && !music.isStandby}
+          entered={entered}
+        />
+
         <div
           aria-hidden="true"
           className="grain-overlay pointer-events-none fixed inset-0 z-0"
@@ -223,48 +334,54 @@ export function App({ config = defaultProfile }: AppProps) {
                   : { opacity: 1, y: 0 }
               }
               transition={{ duration: 0.28, ease: EASE_OUT }}
-              className="nav-glass-surface fixed left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-2xl p-1"
+              className="nav-glass-surface fixed left-1/2 z-40 -translate-x-1/2 rounded-2xl p-1"
               style={{
                 top: "max(0.875rem, env(safe-area-inset-top, 0px))",
               }}
             >
-              {(
-                [
-                  { id: "profile" as const, href: "#profile", label: config.navigation.profileLabel },
-                  {
-                    id: "projects" as const,
-                    href: "#projects",
-                    label: config.navigation.projectsLabel,
-                  },
-                ] as const
-              ).map((item) => {
-                const isActive = activeSection === item.id;
-                return (
-                  <a
-                    key={item.id}
-                    href={item.href}
-                    aria-current={isActive ? "location" : undefined}
-                    onClick={() => setActiveSection(item.id)}
-                    className={`nav-pill-btn relative inline-flex min-h-11 items-center justify-center rounded-xl px-3.5 text-xs font-medium transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 ${
-                      isActive ? "text-[#F4F0FA]" : "text-[#B2A7C8] hover:text-[#EAE3F7]"
-                    }`}
-                  >
-                    {isActive ? (
-                      <motion.span
-                        layoutId="section-nav-indicator"
-                        aria-hidden="true"
-                        transition={
-                          prefersReducedMotion
-                            ? { duration: 0 }
-                            : { type: "spring", duration: 0.34, bounce: 0.12 }
-                        }
-                        className="pointer-events-none absolute inset-0 rounded-xl border border-[#C084FC]/28 bg-[#8B5CF6]/22"
-                      />
-                    ) : null}
-                    <span className="relative z-10">{item.label}</span>
-                  </a>
-                );
-              })}
+              <div
+                ref={navListRef}
+                data-indicator-ready="false"
+                className="relative flex items-center gap-1"
+              >
+                <SlidingTabIndicator
+                  containerRef={navListRef}
+                  activeKey={activeSection}
+                  prefersReducedMotion={prefersReducedMotion}
+                  className="rounded-xl border border-[#C084FC]/30 bg-[#8B5CF6]/22"
+                />
+                {(
+                  [
+                    {
+                      id: "profile" as const,
+                      href: "#profile",
+                      label: config.navigation.profileLabel,
+                    },
+                    {
+                      id: "projects" as const,
+                      href: "#projects",
+                      label: config.navigation.projectsLabel,
+                    },
+                  ] as const
+                ).map((item) => {
+                  const isActive = activeSection === item.id;
+                  return (
+                    <a
+                      key={item.id}
+                      href={item.href}
+                      data-tab-key={item.id}
+                      data-tab-active={isActive ? "true" : "false"}
+                      aria-current={isActive ? "location" : undefined}
+                      onClick={(event) => navigateToSection(item.id, event)}
+                      className={`nav-pill-btn relative z-10 inline-flex min-h-11 items-center justify-center rounded-xl border border-transparent px-4 text-xs font-medium transition-[color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 motion-safe:active:scale-[0.97] ${
+                        isActive ? "text-[#F4F0FA]" : "text-[#B2A7C8] hover:text-[#EAE3F7]"
+                      }`}
+                    >
+                      {item.label}
+                    </a>
+                  );
+                })}
+              </div>
             </motion.nav>
           ) : null}
 
@@ -281,14 +398,14 @@ export function App({ config = defaultProfile }: AppProps) {
               paddingBottom: "max(1rem, env(safe-area-inset-bottom, 0px))",
             }}
           >
-            <div className="flex w-full max-w-4xl flex-1 items-center justify-center">
+            <div className="flex w-full max-w-6xl flex-1 items-center justify-center 2xl:max-w-[1260px]">
               <motion.div
                 style={
                   prefersReducedMotion || !hasProjects
                     ? { y: 0, opacity: 1 }
                     : { y: heroStageY, opacity: heroStageOpacity }
                 }
-                className="flex w-full flex-col items-center justify-center md:flex-row md:items-end"
+                className="flex w-full flex-col items-center justify-center md:flex-row md:items-end md:gap-8 lg:gap-12 xl:gap-16"
               >
                 <CharacterStage
                   entered={entered}
@@ -308,6 +425,8 @@ export function App({ config = defaultProfile }: AppProps) {
                   entered={entered}
                   enablePointerFx={enablePointerFx}
                   music={music}
+                  pointerX={pointerX}
+                  pointerY={pointerY}
                   onEngageChange={setIsEngaged}
                 />
               </motion.div>
@@ -325,7 +444,7 @@ export function App({ config = defaultProfile }: AppProps) {
               >
                 <a
                   href="#projects"
-                  onClick={() => setActiveSection("projects")}
+                  onClick={(event) => navigateToSection("projects", event)}
                   className="interactive-pill touch-pill-btn group inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-xs font-medium text-[#C6BCDD]"
                 >
                   <span>{config.navigation.heroScrollLabel}</span>
@@ -343,7 +462,7 @@ export function App({ config = defaultProfile }: AppProps) {
             <div ref={projectsSentinelRef} className="relative w-full">
               <div
                 aria-hidden="true"
-                className="pointer-events-none mx-auto flex w-full max-w-4xl items-center justify-center px-4 sm:px-6"
+                className="pointer-events-none mx-auto flex w-full max-w-6xl items-center justify-center px-4 sm:px-6 2xl:max-w-[1260px]"
               >
                 <motion.div
                   style={
@@ -361,6 +480,7 @@ export function App({ config = defaultProfile }: AppProps) {
                 github={config.github}
                 backToTopLabel={config.navigation.backToTopLabel}
                 enablePointerFx={enablePointerFx}
+                onBackToTop={(event) => navigateToSection("profile", event)}
               />
             </div>
           ) : null}

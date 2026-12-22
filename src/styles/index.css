@@ -515,6 +515,34 @@
   }
 }
 
+@keyframes sigil-spin-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sigil-spin-ccw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes companion-snooze {
+  0%,
+  100% {
+    transform: scale3d(1, 1, 1) rotate(0deg);
+  }
+  50% {
+    transform: scale3d(1.028, 0.968, 1) rotate(-1.2deg);
+  }
+}
+
 .animate-character-breathe {
   animation: character-breathe 6.4s ease-in-out infinite;
   will-change: transform;
@@ -525,8 +553,71 @@
   transform-origin: 50% 92%;
 }
 
+.animate-companion-snooze {
+  animation: companion-snooze 4.2s ease-in-out infinite;
+  transform-origin: 50% 92%;
+}
+
 .animate-curtain-pulse {
   animation: curtain-pulse 3.2s ease-in-out infinite;
+}
+
+.sigil-spin-cw {
+  animation: sigil-spin-cw 110s linear infinite;
+}
+
+.sigil-spin-ccw {
+  animation: sigil-spin-ccw 150s linear infinite;
+}
+
+/* Pre-measurement / JSDOM fallback background before SlidingTabIndicator measures */
+[data-indicator-ready="false"] > [data-tab-active="true"] {
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(192, 132, 252, 0.3);
+}
+
+/* Restrained top-edge amethyst light sheen on BioCard and project cards (fine pointer only) */
+.bio-card-sheen::before,
+.project-card-sheen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    120deg,
+    transparent 18%,
+    rgba(216, 180, 254, 0.42) 48%,
+    rgba(251, 191, 36, 0.2) 56%,
+    transparent 82%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms ease-out;
+  z-index: 30;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bio-card-sheen:hover::before,
+  .project-card-sheen:hover::before {
+    opacity: 0.72;
+  }
+
+  .project-glass-card-featured.project-card-sheen::before {
+    opacity: 0.34;
+  }
+
+  .project-glass-card-featured.project-card-sheen:hover::before {
+    opacity: 0.92;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -538,7 +629,10 @@
 
   .animate-character-breathe,
   .animate-companion-bob,
+  .animate-companion-snooze,
   .animate-curtain-pulse,
+  .sigil-spin-cw,
+  .sigil-spin-ccw,
   .eq-bar-1,
   .eq-bar-2,
   .eq-bar-3 {

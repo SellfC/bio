@@ -7,8 +7,10 @@
 Все данные вынесены в один файл — [`src/config/profile.ts`](src/config/profile.ts):
 - `nickname`, `age`, `statusText`, `bio` — ник, возраст, статус и короткое описание;
 - `discord.tag` (и опционально `discord.url`) — ник для копирования в буфер обмена;
+- `github` — ссылка на профиль GitHub (`handle` и `url`);
 - `links` — ссылки на **Telegram** и **FunPay**;
-- `audio.src` — опциональный трек из `public/` (например, положите файл в `public/audio/track.mp3` и укажите `"audio/track.mp3"`). Пока поле пустое, кнопка звука скрыта.
+- `playlist` — список треков из `public/` (например, положите файл в `public/audio/track.mp3` и укажите `"audio/track.mp3"`). Пока `src` пустой, плеер работает в аккуратном режиме ожидания без 404;
+- `projects` и `projectsSection` — карточки портфолио и подписи секции проектов.
 
 ## Локальный запуск
 
@@ -45,4 +47,4 @@ git push -u origin main
 ```
 
 3. Откройте в репозитории **Settings → Pages → Build and deployment → Source** и выберите **GitHub Actions**.
-4. Workflow [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) автоматически соберёт и опубликует сайт на `https://<ВАШ_НИК>.github.io/mybio_site/`.
+4. Workflow [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) автоматически соберёт и опубликует сайт на `https://sellfc.github.io/bio/`.

@@ -1,0 +1,76 @@
+{
+  "id": "brushbuddies",
+  "width": 315,
+  "height": 330,
+  "eyeBoxes": {
+    "white": {
+      "x": 0.2855,
+      "y": 0.4859,
+      "w": 0.2435,
+      "h": 0.1519
+    },
+    "black": {
+      "x": 0.6745,
+      "y": 0.5141,
+      "w": 0.2361,
+      "h": 0.1238
+    }
+  },
+  "bones": [
+    {
+      "id": "01_white_tail",
+      "label": "Белый хвост",
+      "parent": "03_white_body",
+      "zIndex": 10,
+      "pivotX": 0.1938,
+      "pivotY": 0.493,
+      "minDeg": -22,
+      "maxDeg": 22,
+      "parallax": -0.35
+    },
+    {
+      "id": "02_black_tail",
+      "label": "Чёрный хвост",
+      "parent": "04_black_body",
+      "zIndex": 12,
+      "pivotX": 0.5733,
+      "pivotY": 0.5,
+      "minDeg": -22,
+      "maxDeg": 22,
+      "parallax": -0.35
+    },
+    {
+      "id": "03_white_body",
+      "label": "Белый кисточник",
+      "parent": null,
+      "zIndex": 20,
+      "pivotX": 0.3751,
+      "pivotY": 0.9256,
+      "minDeg": -10,
+      "maxDeg": 10,
+      "parallax": 0.65
+    },
+    {
+      "id": "04_black_body",
+      "label": "Чёрный кисточник",
+      "parent": null,
+      "zIndex": 25,
+      "pivotX": 0.7904,
+      "pivotY": 0.9357,
+      "minDeg": -10,
+      "maxDeg": 10,
+      "parallax": 0.85
+    },
+    {
+      "id": "05_eyes_blink",
+      "label": "Закрытые глазки",
+      "parent": null,
+      "zIndex": 30,
+      "pivotX": 0.5,
+      "pivotY": 0.45,
+      "minDeg": 0,
+      "maxDeg": 0,
+      "parallax": 0.75
+    }
+  ]
+}

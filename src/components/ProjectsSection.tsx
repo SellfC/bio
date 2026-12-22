@@ -17,7 +17,9 @@ import {
   type ProjectsSectionConfig,
 } from "../config/profile";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { emitBurstFromElement } from "../lib/magicFxBus";
 import { GitHubIcon } from "./icons/BrandIcons";
+import { SlidingTabIndicator } from "./SlidingTabIndicator";
 
 interface ProjectsSectionProps {
   section: ProjectsSectionConfig;
@@ -25,6 +27,7 @@ interface ProjectsSectionProps {
   github?: GithubContact;
   backToTopLabel: string;
   enablePointerFx: boolean;
+  onBackToTop?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
 type FilterCategory = "all" | ProjectCategory;
@@ -57,6 +60,29 @@ interface CompanionAccentProps {
 /**
  * Interactive Witch Hat Atelier Brushbuddy accent with interruptible <=2-keyframe spring response (G3).
  */
+function getProjectSpanClasses(
+  index: number,
+  total: number,
+  isFeatured: boolean,
+  featuredAtZero: boolean,
+): string {
+  if (total === 1) return "md:col-span-2 lg:col-span-12";
+  if (total === 2) return "lg:col-span-6";
+  if (total === 3) {
+    if (isFeatured && featuredAtZero) return "md:col-span-2 lg:col-span-12";
+    return featuredAtZero ? "lg:col-span-6" : "lg:col-span-4";
+  }
+  if (total === 4 && featuredAtZero) {
+    if (index === 0) return "lg:col-span-7";
+    if (index === 1) return "lg:col-span-5";
+    return "lg:col-span-6";
+  }
+  if (isFeatured && featuredAtZero && total % 2 === 1) return "md:col-span-2 lg:col-span-12";
+  if (featuredAtZero && index === 0) return "lg:col-span-7";
+  if (featuredAtZero && index === 1) return "lg:col-span-5";
+  return "lg:col-span-6";
+}
+
 function ProjectsCompanion({
   companion,
   enablePointerFx,
@@ -121,7 +147,12 @@ function ProjectsCompanion({
   return (
     <motion.button
       type="button"
-      onClick={triggerSpringHop}
+      onClick={(event) => {
+        triggerSpringHop();
+        if (!prefersReducedMotion) {
+          emitBurstFromElement(event.currentTarget, "lantern", 12);
+        }
+      }}
       onPointerEnter={(event) => {
         if (!enablePointerFx || event.pointerType === "touch") return;
         triggerSpringHop();
@@ -131,17 +162,23 @@ function ProjectsCompanion({
       style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
       className="group relative flex shrink-0 cursor-pointer items-center justify-center rounded-2xl bg-transparent p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
     >
-      <img
-        src={companion.image}
-        alt={companion.alt}
-        width={companion.width}
-        height={companion.height}
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        style={{ aspectRatio: `${companion.width} / ${companion.height}` }}
-        className="companion-shadow block h-auto w-[68px] object-contain sm:w-[82px]"
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.28)_0%,rgba(251,191,36,0.1)_44%,transparent_72%)] opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100"
       />
+      <div className="animate-companion-snooze relative">
+        <img
+          src={companion.image}
+          alt={companion.alt}
+          width={companion.width}
+          height={companion.height}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          style={{ aspectRatio: `${companion.width} / ${companion.height}` }}
+          className="companion-shadow block h-auto w-[72px] object-contain sm:w-[88px]"
+        />
+      </div>
     </motion.button>
   );
 }
@@ -149,7 +186,7 @@ function ProjectsCompanion({
 interface ProjectCardProps {
   project: ProjectItem;
   index: number;
-  spanFull: boolean;
+  spanClass: string;
   hasFiltered: boolean;
   categoryLabel: string;
   featuredLabel: string;
@@ -162,7 +199,7 @@ interface ProjectCardProps {
 function ProjectCard({
   project,
   index,
-  spanFull,
+  spanClass,
   hasFiltered,
   categoryLabel,
   featuredLabel,
@@ -255,9 +292,9 @@ function ProjectCard({
             ? { duration: 0.22, delay: entranceDelay * 0.6, ease: EASE_OUT }
             : { duration: 0.36, delay: entranceDelay, ease: EASE_OUT }
       }
-      className={`project-glass-card relative flex flex-col justify-between overflow-hidden rounded-3xl p-5 sm:p-6 ${
+      className={`project-glass-card project-card-sheen relative flex flex-col justify-between overflow-hidden rounded-3xl p-5 sm:p-6 lg:p-7 ${
         project.featured ? "project-glass-card-featured" : ""
-      } ${spanFull ? "md:col-span-2" : ""}`}
+      } ${spanClass}`}
     >
       {/* Fine-pointer GPU-composited cursor spotlight (zero React state on pointermove) */}
       {enablePointerFx ? (
@@ -385,10 +422,12 @@ export function ProjectsSection({
   github,
   backToTopLabel,
   enablePointerFx,
+  onBackToTop,
 }: ProjectsSectionProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [activeCategory, setActiveCategory] = useState<FilterCategory>("all");
   const [hasFiltered, setHasFiltered] = useState(false);
+  const filterGroupRef = useRef<HTMLDivElement | null>(null);
 
   const availableCategories = useMemo<FilterCategory[]>(() => {
     const present = new Set<ProjectCategory>();
@@ -411,12 +450,7 @@ export function ProjectsSection({
   }, [projects, activeCategory]);
 
   const githubUrl = sanitizeExternalUrl(github?.url);
-  const featuredCount = filteredProjects.reduce((acc, item) => acc + (item.featured ? 1 : 0), 0);
-  const featuredSpansFull =
-    activeCategory === "all" &&
-    featuredCount === 1 &&
-    filteredProjects.length >= 3 &&
-    filteredProjects.length % 2 === 1;
+  const featuredAtZero = Boolean(filteredProjects[0]?.featured);
 
   if (projects.length === 0) {
     return null;
@@ -426,7 +460,7 @@ export function ProjectsSection({
     <section
       id="projects"
       aria-labelledby="projects-heading"
-      className="relative z-10 mx-auto w-full max-w-4xl scroll-mt-20 px-4 pt-12 pb-20 sm:scroll-mt-24 sm:px-6 sm:pt-16 sm:pb-24"
+      className="relative z-10 mx-auto w-full max-w-6xl scroll-mt-20 px-4 pt-12 pb-20 sm:scroll-mt-24 sm:px-6 sm:pt-16 sm:pb-24 2xl:max-w-[1260px]"
     >
       {/* Header row with title, subtitle, optional GitHub CTA & curled Brushbuddy */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
@@ -471,13 +505,22 @@ export function ProjectsSection({
         </div>
       </div>
 
-      {/* Category filters with compositor-only layoutId active pill */}
+      {/* Category filters with deterministic GPU sliding pill */}
       {availableCategories.length > 2 ? (
         <div
+          ref={filterGroupRef}
+          data-indicator-ready="false"
           role="group"
           aria-label="Фильтр проектов по категориям"
-          className="mt-6 flex flex-wrap items-center gap-2"
+          className="relative mt-6 flex flex-wrap items-center gap-2"
         >
+          <SlidingTabIndicator
+            containerRef={filterGroupRef}
+            activeKey={activeCategory}
+            layoutKey={availableCategories.join(",")}
+            prefersReducedMotion={prefersReducedMotion}
+            className="rounded-xl border border-[#C084FC]/34 bg-[#8B5CF6]/22"
+          />
           {availableCategories.map((categoryKey) => {
             const isActive = activeCategory === categoryKey;
             const label =
@@ -488,48 +531,40 @@ export function ProjectsSection({
               <button
                 key={categoryKey}
                 type="button"
+                data-tab-key={categoryKey}
+                data-tab-active={isActive ? "true" : "false"}
                 aria-pressed={isActive}
                 onClick={() => {
                   setHasFiltered(true);
                   setActiveCategory(categoryKey);
                 }}
-                className={`touch-pill-btn relative inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl px-3.5 text-xs font-medium transition-[color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 motion-safe:active:scale-[0.97] ${
-                  isActive ? "text-[#F4F0FA]" : "text-[#B2A7C8] hover:text-[#EAE3F7]"
+                className={`touch-pill-btn relative z-10 inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl border px-3.5 text-xs font-medium transition-[color,transform,border-color,background-color] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 motion-safe:active:scale-[0.97] ${
+                  isActive
+                    ? "border-transparent text-[#F4F0FA]"
+                    : "border-[#C084FC]/[0.12] bg-[#120C20]/60 text-[#B2A7C8] hover:border-[#C084FC]/24 hover:text-[#EAE3F7]"
                 }`}
               >
-                {isActive ? (
-                  <motion.span
-                    layoutId="project-filter-pill"
-                    aria-hidden="true"
-                    transition={
-                      prefersReducedMotion
-                        ? { duration: 0 }
-                        : { type: "spring", duration: 0.34, bounce: 0.14 }
-                    }
-                    className="pointer-events-none absolute inset-0 rounded-xl border border-[#C084FC]/32 bg-[#8B5CF6]/20"
-                  />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-xl border border-[#C084FC]/[0.12] bg-[#120C20]/60"
-                  />
-                )}
-                <span className="relative z-10">{label}</span>
+                {label}
               </button>
             );
           })}
         </div>
       ) : null}
 
-      {/* Projects grid */}
+      {/* Balanced 12-column bento projects grid */}
       {filteredProjects.length > 0 ? (
-        <div className="mt-6 grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2">
+        <div className="mt-6 grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-12">
           {filteredProjects.map((project, index) => (
             <ProjectCard
               key={project.id}
               project={project}
               index={index}
-              spanFull={Boolean(project.featured && featuredSpansFull)}
+              spanClass={getProjectSpanClasses(
+                index,
+                filteredProjects.length,
+                Boolean(project.featured),
+                featuredAtZero,
+              )}
               hasFiltered={hasFiltered}
               categoryLabel={section.categoryLabels[project.category]}
               featuredLabel={section.featuredLabel}
@@ -550,6 +585,7 @@ export function ProjectsSection({
       <footer className="mt-12 flex items-center justify-end border-t border-[#C084FC]/[0.1] pt-6">
         <a
           href="#profile"
+          onClick={onBackToTop}
           className="interactive-pill touch-pill-btn group inline-flex min-h-11 items-center gap-2 rounded-xl px-4 text-xs font-medium text-[#C6BCDD]"
         >
           <span>{backToTopLabel}</span>
