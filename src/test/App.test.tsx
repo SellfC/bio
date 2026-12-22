@@ -8,8 +8,8 @@ import { CurledBrushbuddyRig } from "../components/CurledBrushbuddyRig";
 import { MagicAtmosphereCanvas } from "../components/MagicAtmosphereCanvas";
 import { OlruggioRig } from "../components/OlruggioRig";
 import { ScrollFollowerBrushbuddy } from "../components/ScrollFollowerBrushbuddy";
-import { emitMagicBurst } from "../lib/magicFxBus";
-import { sampleRoundedRectPerimeter } from "../lib/perimeterPath";
+import { emitMagicBurst, subscribeMagicBurst } from "../lib/magicFxBus";
+import { sampleRoundedRectPerimeter, wrapAngleDelta } from "../lib/perimeterPath";
 import {
   BlinkController,
   DampedSpring,
@@ -2345,6 +2345,11 @@ describe("Wave 2 polish: 3D companion mount, scroll-spy lock, and Witch Hat Atel
       beginPath: vi.fn(),
       arc: vi.fn(),
       fill: vi.fn(),
+      strokeStyle: "",
+      lineWidth: 1,
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
     };
     const getContextSpy = vi
       .spyOn(HTMLCanvasElement.prototype, "getContext")
@@ -2446,6 +2451,11 @@ describe("Wave 2 polish: 3D companion mount, scroll-spy lock, and Witch Hat Atel
       beginPath: vi.fn(),
       arc: vi.fn(),
       fill: vi.fn(),
+      strokeStyle: "",
+      lineWidth: 1,
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
     };
     const getContextSpy = vi
       .spyOn(HTMLCanvasElement.prototype, "getContext")
@@ -3036,7 +3046,11 @@ describe("Wave 6: FloatingMusicDock, droplet scroll handoff, dismiss & restore",
     }
     vi.stubGlobal("IntersectionObserver", SpyIO);
     return {
-      fireFooter(isIntersecting: boolean, rect: { top: number; bottom: number; height: number }) {
+      fireFooter(
+        isIntersecting: boolean,
+        rect: { top: number; bottom: number; height: number },
+        intersectionRatio = isIntersecting ? 1 : 0,
+      ) {
         const footerObs = [...observers]
           .reverse()
           .find(
@@ -3051,6 +3065,7 @@ describe("Wave 6: FloatingMusicDock, droplet scroll handoff, dismiss & restore",
             [
               {
                 isIntersecting,
+                intersectionRatio,
                 boundingClientRect: {
                   ...rect,
                   left: 0,
@@ -3269,6 +3284,231 @@ describe("Wave 6: FloatingMusicDock, droplet scroll handoff, dismiss & restore",
       });
       vi.stubGlobal("Audio", OriginalAudio);
       vi.stubGlobal("IntersectionObserver", OriginalIO);
+    }
+  });
+});
+
+describe("Wave 7: silky motion tuning, IO hysteresis, glyph rings & ink seam glow", () => {
+  afterEach(() => {
+    window.sessionStorage.removeItem("mybio.playerDismissed");
+  });
+
+  it("computes shortest signed angle deltas and smooth cornerProximity values", () => {
+    expect(wrapAngleDelta(350, 10)).toBeCloseTo(20, 4);
+    expect(wrapAngleDelta(10, 350)).toBeCloseTo(-20, 4);
+    expect(wrapAngleDelta(170, -170)).toBeCloseTo(20, 4);
+    expect(wrapAngleDelta(90, 90)).toBeCloseTo(0, 4);
+
+    const w = 140;
+    const h = 44;
+    const r = 12;
+    const topLen = w - 2 * r;
+    const arcLen = (Math.PI / 2) * r;
+    const topMid = sampleRoundedRectPerimeter(topLen * 0.5, w, h, r);
+    const cornerMid = sampleRoundedRectPerimeter(topLen + arcLen * 0.5, w, h, r);
+    expect(topMid.cornerProximity).toBe(0);
+    expect(cornerMid.cornerProximity).toBeGreaterThan(0.9);
+  });
+
+  it("applies IO deadband hysteresis to FloatingMusicDock and smoothly toggles dock-controls-tray", async () => {
+    const OriginalIO = globalThis.IntersectionObserver;
+    const OriginalAudio = globalThis.Audio;
+    const observers: Array<{ target: Element | null; cb: IntersectionObserverCallback }> = [];
+
+    class MockHysteresisIO {
+      cb: IntersectionObserverCallback;
+      constructor(cb: IntersectionObserverCallback) {
+        this.cb = cb;
+      }
+      observe = vi.fn((el: Element) => observers.push({ target: el, cb: this.cb }));
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = vi.fn(() => []);
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+    vi.stubGlobal("IntersectionObserver", MockHysteresisIO);
+    vi.stubGlobal("Audio", MockAudioElement);
+
+    const fireFooter = (
+      isIntersecting: boolean,
+      bottom: number,
+      intersectionRatio: number,
+    ) => {
+      const obs = [...observers]
+        .reverse()
+        .find(
+          (o) =>
+            o.target?.isConnected &&
+            o.target?.tagName === "FOOTER" &&
+            o.target?.getAttribute("aria-label") === "Музыкальный плеер",
+        );
+      expect(obs).toBeDefined();
+      act(() => {
+        obs?.cb(
+          [
+            {
+              isIntersecting,
+              intersectionRatio,
+              boundingClientRect: {
+                top: bottom - 120,
+                bottom,
+                height: 120,
+                width: 400,
+                left: 0,
+                right: 400,
+                x: 0,
+                y: bottom - 120,
+                toJSON: () => ({}),
+              },
+            } as IntersectionObserverEntry,
+          ],
+          {} as IntersectionObserver,
+        );
+      });
+    };
+
+    const activeConfig: ProfileConfig = {
+      ...profile,
+      playlist: {
+        ...profile.playlist,
+        autoplayOnEnter: false,
+        tracks: [{ id: "h1", title: "Silky Theme", artist: "Atelier", src: "audio/silky.mp3" }],
+      },
+    };
+
+    try {
+      render(<App config={activeConfig} />);
+      fireEvent.keyDown(window, { key: "Enter" });
+
+      // Crossing completely past top edge shows dock
+      fireFooter(false, -10, 0);
+      const dock = await screen.findByTestId("floating-music-dock");
+      expect(dock).toBeInTheDocument();
+
+      // Tiny wobble back across edge (ratio 0.08, bottom 12px) stays inside deadband -> dock remains mounted
+      fireFooter(true, 12, 0.08);
+      expect(screen.getByTestId("floating-music-dock")).toBeInTheDocument();
+
+      // Expand tray -> mounts with data-tray-open; Escape collapses & unmounts cleanly
+      fireEvent.click(within(dock).getByRole("button", { name: /Настройки плеера и громкость/i }));
+      expect(await within(dock).findByTestId("dock-controls-tray")).toBeInTheDocument();
+      fireEvent.keyDown(dock, { key: "Escape" });
+      await waitFor(() => {
+        expect(within(dock).queryByLabelText(/Громкость мини-плеера/i)).not.toBeInTheDocument();
+      });
+
+      // Returning substantially into view retracts dock
+      fireFooter(true, 70, 0.4);
+      await waitFor(() => {
+        expect(screen.queryByTestId("floating-music-dock")).not.toBeInTheDocument();
+      });
+    } finally {
+      vi.stubGlobal("Audio", OriginalAudio);
+      vi.stubGlobal("IntersectionObserver", OriginalIO);
+    }
+  });
+
+  it("renders seam ink glow trail and keeps ScrollFollowerBrushbuddy facing right without micro-jitter flip", () => {
+    render(<App />);
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    const follower = screen.getByTestId("scroll-follower-brushbuddy");
+    expect(within(follower).getByTestId("seam-ink-glow")).toBeInTheDocument();
+    expect(follower.querySelector('[data-facing="right"]')).toBeInTheDocument();
+  });
+
+  it("emits amethyst magic burst on Discord copy and renders expanding glyph rings safely", async () => {
+    const received: Array<{ palette?: string; count?: number }> = [];
+    const unsub = subscribeMagicBurst((ev) => received.push(ev));
+    const origClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn(() => Promise.resolve()) },
+    });
+
+    try {
+      render(<App />);
+      fireEvent.keyDown(window, { key: "Enter" });
+      received.length = 0;
+
+      const copyBtn = screen.getByRole("button", {
+        name: new RegExp(`Скопировать Discord: ${profile.discord.tag}`, "i"),
+      });
+      // Give element non-zero rect in JSDOM so emitBurstFromElement dispatches
+      vi.spyOn(copyBtn, "getBoundingClientRect").mockReturnValue({
+        left: 100,
+        top: 200,
+        right: 300,
+        bottom: 244,
+        width: 200,
+        height: 44,
+        x: 100,
+        y: 200,
+        toJSON: () => ({}),
+      });
+      fireEvent.click(copyBtn);
+
+      await waitFor(() => {
+        expect(
+          received.some((e) => e.palette === "amethyst" && (e.count ?? 0) >= 10),
+        ).toBe(true);
+      });
+    } finally {
+      unsub();
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: origClipboard,
+      });
+    }
+  });
+
+  it("draws expanding glyph rings and constellation threads cleanly in MagicAtmosphereCanvas with setLineDash guard", () => {
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const mockCtx = {
+      ...createMockCanvas2dContext(),
+      fillStyle: "",
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+    };
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
+      );
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      const { unmount } = render(
+        <MagicAtmosphereCanvas
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={true}
+          isMusicPlaying={false}
+          entered={true}
+        />,
+      );
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 300, clientY: 300 }));
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 340, clientY: 300 }));
+      emitMagicBurst({ x: 320, y: 320, palette: "amethyst", count: 12 });
+      act(() => {
+        rafCallbacks.shift()?.(16.7);
+        rafCallbacks.shift()?.(33.4);
+      });
+      expect(mockCtx.setLineDash).toHaveBeenCalled();
+      expect(mockCtx.stroke).toHaveBeenCalled();
+      unmount();
+    } finally {
+      getContextSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
     }
   });
 });

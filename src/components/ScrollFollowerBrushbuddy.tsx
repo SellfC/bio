@@ -46,7 +46,7 @@ export interface ScrollFollowerBrushbuddyProps {
 const BLEED_PCT = 14;
 const CANVAS_PCT = 100 + BLEED_PCT * 2;
 const INSET_PAD = BLEED_PCT / CANVAS_PCT;
-const SEAM_SPRING = { stiffness: 130, damping: 24, mass: 0.65 };
+const SEAM_SPRING = { stiffness: 62, damping: 22, mass: 1.05 };
 
 /**
  * Scroll-driven side-view Brushbuddy crawling left <-> right directly along the Hero/Projects divider seam.
@@ -248,6 +248,8 @@ export function ScrollFollowerBrushbuddy({
     let lastSparkTime = 0;
     let prevX = crawlerXRef.current.get();
     let smoothSpeed = 0;
+    let smoothCrawlBlend = 0;
+    let facingAccumDx = 0;
     let targetFacing: 1 | -1 = 1;
     let currentFacing = 1;
     let lastFacingAttr = "right";
@@ -285,32 +287,45 @@ export function ScrollFollowerBrushbuddy({
       const dx = curX - prevX;
       prevX = curX;
       const rawSpeed = Math.abs(dx) / Math.max(dt, 0.008);
-      smoothSpeed += (rawSpeed - smoothSpeed) * (1 - Math.exp(-10.0 * dt));
-      const crawlBlend = Math.min(1, smoothSpeed / 36);
+      smoothSpeed += (rawSpeed - smoothSpeed) * (1 - Math.exp(-6.5 * dt));
+      const rawBlend = Math.min(1, smoothSpeed / 42);
+      const easedBlendTarget = rawBlend * rawBlend * (3 - 2 * rawBlend);
+      smoothCrawlBlend += (easedBlendTarget - smoothCrawlBlend) * (1 - Math.exp(-7.5 * dt));
+      const crawlBlend = smoothCrawlBlend;
 
-      // Update facing direction strictly via ref & DOM dataset (zero React re-renders)
-      if (dx > 0.15) {
-        targetFacing = 1;
-      } else if (dx < -0.15) {
-        targetFacing = -1;
+      // Accumulate same-sign travel before flipping direction so tiny spring recoil never snaps facing
+      if (Math.abs(dx) > 0.04) {
+        if ((dx > 0 && facingAccumDx < 0) || (dx < 0 && facingAccumDx > 0)) {
+          facingAccumDx = 0;
+        }
+        facingAccumDx += dx;
+        if (facingAccumDx >= 5) {
+          targetFacing = 1;
+          facingAccumDx = 5;
+        } else if (facingAccumDx <= -5) {
+          targetFacing = -1;
+          facingAccumDx = -5;
+        }
       }
+
       const nextFacingAttr = targetFacing > 0 ? "right" : "left";
       if (nextFacingAttr !== lastFacingAttr) {
         lastFacingAttr = nextFacingAttr;
         const wrap = crawlerWrapRef.current;
         if (wrap) wrap.dataset.facing = nextFacingAttr;
       }
-      currentFacing += (targetFacing - currentFacing) * (1 - Math.exp(-18.0 * dt));
-      if (Math.abs(currentFacing) < 0.04) {
-        currentFacing = targetFacing > 0 ? 0.04 : -0.04;
+      currentFacing += (targetFacing - currentFacing) * (1 - Math.exp(-9.5 * dt));
+      if (Math.abs(currentFacing) < 0.12) {
+        currentFacing = targetFacing > 0 ? 0.12 : -0.12;
       }
+      const turnProgress = Math.max(0, 1 - Math.abs(currentFacing));
 
-      // 1:1 distance-synced paw stride phase
-      stridePhase += Math.abs(dx) * 0.14;
+      // Smooth distance-synced paw stride phase
+      stridePhase += Math.abs(dx) * 0.125;
       const stride = Math.sin(stridePhase);
       const strideCos = Math.cos(stridePhase);
 
-      // Throttled dust sparks along the seam line behind the tail while scurrying
+      // Throttled dust sparks along the seam line behind the tail while scurrying (no ring spam)
       if (
         smoothSpeed > 45 &&
         enteredRef.current &&
@@ -327,6 +342,7 @@ export function ScrollFollowerBrushbuddy({
               y: rect.bottom - 6,
               palette: targetFacing > 0 ? "amethyst" : "lantern",
               count: 2,
+              ring: false,
             });
           }
         }
@@ -340,13 +356,14 @@ export function ScrollFollowerBrushbuddy({
         blinkCtrl.triggerBlink();
       }
 
-      // Cozy idle breathing + inchworm spine arch during crawl
+      // Cozy idle breathing + inchworm spine arch during crawl + gentle crouch mid-turnaround
       const breath = Math.sin(simTime * 2.1);
       const backTr = transforms["02_body_back"];
       resetBoneTransform(backTr);
-      backTr.scaleY = 1 + 0.022 * breath - 0.036 * stride * crawlBlend;
+      backTr.scaleY =
+        (1 + 0.022 * breath - 0.036 * stride * crawlBlend) * (1 - 0.07 * turnProgress);
       backTr.scaleX = 1 - 0.014 * breath + 0.045 * stride * crawlBlend;
-      backTr.ty = -0.016 * Math.abs(strideCos) * crawlBlend;
+      backTr.ty = -0.016 * Math.abs(strideCos) * crawlBlend + 0.03 * turnProgress;
       backTr.rotRad = 0.025 * stride * crawlBlend;
 
       // Front torso & head counter-arch with subtle cursor curiosity when resting
@@ -569,6 +586,25 @@ export function ScrollFollowerBrushbuddy({
       data-visible={entered ? "true" : "false"}
       className="pointer-events-none relative h-[54px] w-full select-none sm:h-[64px] lg:h-[72px]"
     >
+      {/* Glowing ink-brush seam illumination following the crawling Brushbuddy (color-stops only, zero filter blur) */}
+      <motion.div
+        aria-hidden="true"
+        data-testid="seam-ink-glow"
+        initial={false}
+        animate={entered ? { opacity: 1 } : { opacity: 0 }}
+        transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+        style={prefersReducedMotion ? { x: 0 } : { x: crawlerX }}
+        className="pointer-events-none absolute -bottom-[5px] left-0 h-[10px] w-[108px] sm:w-[128px] lg:w-[144px]"
+      >
+        <div
+          className="h-full w-full -translate-x-[18%] rounded-full"
+          style={{
+            background:
+              "radial-gradient(ellipse at 50% 50%, rgba(192, 132, 252, 0.52) 0%, rgba(251, 191, 36, 0.28) 38%, rgba(139, 92, 246, 0.12) 66%, transparent 100%)",
+          }}
+        />
+      </motion.div>
+
       <motion.div
         ref={crawlerWrapRef}
         data-facing="right"

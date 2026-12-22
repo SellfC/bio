@@ -37,8 +37,8 @@ interface BioCardProps {
   onEngageChange: (engaged: boolean) => void;
 }
 
-const SPRING_TILT = { stiffness: 180, damping: 24, mass: 0.55 };
-const SPRING_SPOT = { stiffness: 260, damping: 30, mass: 0.4 };
+const SPRING_TILT = { stiffness: 135, damping: 24, mass: 0.72 };
+const SPRING_SPOT = { stiffness: 190, damping: 28, mass: 0.55 };
 const SPOTLIGHT_HALF_SIZE = 280;
 
 interface PerchedCompanionProps {
@@ -324,7 +324,7 @@ export function BioCard({
       if (ok) {
         setCopiedDiscord(true);
         if (!prefersReducedMotion) {
-          emitBurstFromElement(targetBtn, "amethyst", 10);
+          emitBurstFromElement(targetBtn, "amethyst", 12);
         }
         toast.success("Discord скопирован", {
           id: "discord-copy",
@@ -378,7 +378,7 @@ export function BioCard({
       transition={
         prefersReducedMotion
           ? { duration: 0.2, ease: "easeOut" }
-          : { type: "spring", duration: 0.54, bounce: 0.12 }
+          : { type: "spring", stiffness: 150, damping: 24, mass: 0.85 }
       }
       style={
         enablePointerFx
@@ -424,6 +424,7 @@ export function BioCard({
         }}
         className="bio-glass-surface bio-card-sheen relative z-20 w-full overflow-hidden rounded-3xl p-5 sm:p-6 lg:p-7"
       >
+        <span aria-hidden="true" className="glass-top-specular" />
         {/* Subtle radial-faded Witch Hat Atelier Olruggio glass etching (deferred until entered so LCP stays uncluttered) */}
         {entered && profile.cardBackdropArt ? (
           <div

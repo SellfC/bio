@@ -20,7 +20,11 @@ import {
 } from "../config/profile";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { emitBurstFromElement } from "../lib/magicFxBus";
-import { sampleRoundedRectPerimeter, type PerimeterPose } from "../lib/perimeterPath";
+import {
+  sampleRoundedRectPerimeter,
+  wrapAngleDelta,
+  type PerimeterPose,
+} from "../lib/perimeterPath";
 import { CurledBrushbuddyRig } from "./CurledBrushbuddyRig";
 import { GitHubIcon } from "./icons/BrandIcons";
 import { SlidingTabIndicator } from "./SlidingTabIndicator";
@@ -39,8 +43,8 @@ interface ProjectsSectionProps {
 type FilterCategory = "all" | ProjectCategory;
 
 const CATEGORY_ORDER: readonly ProjectCategory[] = ["web", "github", "bot", "tool"];
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
-const SPRING_SPOT = { stiffness: 260, damping: 30, mass: 0.4 };
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const SPRING_SPOT = { stiffness: 190, damping: 28, mass: 0.55 };
 const CARD_SPOT_HALF = 220;
 const CARD_STAGGER_DELAYS = [0, 0.045, 0.08, 0.105] as const;
 
@@ -315,10 +319,17 @@ function GithubOrbitCompanion({
     const mover = moverRef.current;
     if (!stage || !btn || !mover) return;
 
-    const poseScratch: PerimeterPose = { x: 0, y: 0, angleDeg: 0, perimeter: 1 };
+    const poseScratch: PerimeterPose = {
+      x: 0,
+      y: 0,
+      angleDeg: 0,
+      perimeter: 1,
+      cornerProximity: 0,
+    };
     let rectW = btn.offsetWidth || 142;
     let rectH = btn.offsetHeight || 40;
     let rectR = 12;
+    let effectiveR = 16;
     let spriteW = mover.offsetWidth || 52;
     let spriteH = mover.offsetHeight || Math.round(spriteW * (companion.height / companion.width));
 
@@ -333,6 +344,7 @@ function GithubOrbitCompanion({
       } catch {
         rectR = 12;
       }
+      effectiveR = Math.min(rectR + 4, rectW * 0.5, rectH * 0.5);
     };
 
     const applyTransform = (x: number, y: number, angleDeg: number) => {
@@ -357,13 +369,17 @@ function GithubOrbitCompanion({
     let lastTs = 0;
     let distance = Math.max(0, rectW * 0.35);
     let speedMul = 1;
+    let smoothAngleDeg = 0;
 
-    const placeAtDistance = () => {
-      sampleRoundedRectPerimeter(distance, rectW, rectH, rectR, poseScratch);
-      applyTransform(poseScratch.x, poseScratch.y, poseScratch.angleDeg);
+    const placeAtDistance = (snapAngle: boolean) => {
+      sampleRoundedRectPerimeter(distance, rectW, rectH, effectiveR, poseScratch);
+      if (snapAngle) {
+        smoothAngleDeg = poseScratch.angleDeg;
+      }
+      applyTransform(poseScratch.x, poseScratch.y, smoothAngleDeg);
     };
 
-    placeAtDistance();
+    placeAtDistance(true);
 
     const tick = (now: number) => {
       if (disposed || !isVisible || document.hidden) {
@@ -374,13 +390,17 @@ function GithubOrbitCompanion({
       lastTs = now;
 
       const targetMul = isHoveredRef.current ? 0 : 1;
-      speedMul += (targetMul - speedMul) * (1 - Math.exp(-8.5 * dt));
+      speedMul += (targetMul - speedMul) * (1 - Math.exp(-7.0 * dt));
       crawlSpeedMv.set(speedMul);
 
+      // Smoothly decelerate on rounded corner arcs and ease tangent angle along shortest arc
+      const cornerSlow = 1 - 0.34 * (poseScratch.cornerProximity ?? 0);
       const perimeter = poseScratch.perimeter > 1 ? poseScratch.perimeter : 2 * (rectW + rectH);
-      distance = (distance + ORBIT_SPEED_PX_S * speedMul * dt) % perimeter;
-      sampleRoundedRectPerimeter(distance, rectW, rectH, rectR, poseScratch);
-      applyTransform(poseScratch.x, poseScratch.y, poseScratch.angleDeg);
+      distance = (distance + ORBIT_SPEED_PX_S * speedMul * cornerSlow * dt) % perimeter;
+      sampleRoundedRectPerimeter(distance, rectW, rectH, effectiveR, poseScratch);
+      smoothAngleDeg +=
+        wrapAngleDelta(smoothAngleDeg, poseScratch.angleDeg) * (1 - Math.exp(-7.5 * dt));
+      applyTransform(poseScratch.x, poseScratch.y, smoothAngleDeg);
 
       rafId = window.requestAnimationFrame(tick);
     };
@@ -414,7 +434,7 @@ function GithubOrbitCompanion({
       roRafId = window.requestAnimationFrame(() => {
         roRafId = 0;
         readGeometry();
-        placeAtDistance();
+        placeAtDistance(false);
       });
     };
 
@@ -649,8 +669,8 @@ function ProjectCard({
         prefersReducedMotion
           ? false
           : hasFiltered
-            ? { opacity: 0, y: 10 }
-            : { opacity: 0, y: 16 }
+            ? { opacity: 0, y: 8 }
+            : { opacity: 0, y: 14 }
       }
       animate={useImmediateAnimate ? { opacity: 1, y: 0 } : undefined}
       whileInView={useImmediateAnimate ? undefined : { opacity: 1, y: 0 }}
@@ -659,13 +679,14 @@ function ProjectCard({
         prefersReducedMotion
           ? { duration: 0 }
           : hasFiltered
-            ? { duration: 0.22, delay: entranceDelay * 0.6, ease: EASE_OUT }
-            : { duration: 0.36, delay: entranceDelay, ease: EASE_OUT }
+            ? { duration: 0.28, delay: entranceDelay * 0.6, ease: EASE_OUT }
+            : { duration: 0.44, delay: entranceDelay, ease: EASE_OUT }
       }
       className={`project-glass-card project-card-sheen relative flex flex-col justify-between overflow-hidden rounded-3xl p-5 sm:p-6 lg:p-7 ${
         project.featured ? "project-glass-card-featured" : ""
       } ${spanClass}`}
     >
+      {project.featured ? <span aria-hidden="true" className="glass-top-specular" /> : null}
       {/* Fine-pointer GPU-composited cursor spotlight (zero React state on pointermove) */}
       {enablePointerFx ? (
         <motion.div

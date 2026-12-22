@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronUp,
@@ -20,17 +20,22 @@ export interface FloatingMusicDockProps {
   onDismiss: () => void;
 }
 
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
-const DROPLET_SPRING = { type: "spring" as const, stiffness: 320, damping: 24, mass: 0.78 };
+const SILK_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const DROPLET_SPRING = { type: "spring" as const, stiffness: 185, damping: 26, mass: 0.92 };
+const TRAY_CLOSE_MS = 240;
 
 /**
- * Corner floating mini-player that emerges like an obsidian-amethyst droplet from the
+ * Corner floating mini-player that emerges with GPU-composited droplet glide from the
  * bottom-left edge when the embedded BioCard player scrolls past the top of the viewport.
- * Shares the single `useMusicPlayer` instance from `App.tsx` for seamless audio continuity.
+ * Avoids animating `borderRadius` or anisotropic scale so backdrop-filter glass stays silky at 60fps.
  */
 export function FloatingMusicDock({ player, visible, onDismiss }: FloatingMusicDockProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [expanded, setExpanded] = useState(false);
+  const [trayMounted, setTrayMounted] = useState(false);
+  const [trayOpen, setTrayOpen] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const openRafRef = useRef<number>(0);
 
   const {
     isStandby,
@@ -51,11 +56,57 @@ export function FloatingMusicDock({ player, visible, onDismiss }: FloatingMusicD
     setVolume,
   } = player;
 
+  const clearTrayTimers = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.cancelAnimationFrame(openRafRef.current);
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+      openRafRef.current = 0;
+    } else if (openRafRef.current !== 0) {
+      window.cancelAnimationFrame(openRafRef.current);
+      openRafRef.current = 0;
+    }
+  }, []);
+
+  useEffect(() => clearTrayTimers, [clearTrayTimers]);
+
   useEffect(() => {
     if (!visible || isStandby) {
+      clearTrayTimers();
       setExpanded(false);
+      setTrayOpen(false);
+      setTrayMounted(false);
     }
-  }, [visible, isStandby]);
+  }, [visible, isStandby, clearTrayTimers]);
+
+  useEffect(() => {
+    clearTrayTimers();
+    if (isStandby || !visible) return;
+
+    if (expanded) {
+      setTrayMounted(true);
+      if (prefersReducedMotion) {
+        setTrayOpen(true);
+      } else {
+        openRafRef.current = window.requestAnimationFrame(() => {
+          openRafRef.current = 0;
+          setTrayOpen(true);
+        });
+      }
+      return;
+    }
+
+    setTrayOpen(false);
+    if (!trayMounted) return;
+    if (prefersReducedMotion) {
+      setTrayMounted(false);
+      return;
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setTrayMounted(false);
+    }, TRAY_CLOSE_MS);
+  }, [expanded, isStandby, visible, prefersReducedMotion, trayMounted, clearTrayTimers]);
 
   const isAudiblyPlaying = isPlaying && !isStandby;
   const effectiveVolume = isStandby || isMuted ? 0 : volume;
@@ -97,135 +148,122 @@ export function FloatingMusicDock({ player, visible, onDismiss }: FloatingMusicD
               }
             }}
             style={{ transformOrigin: "bottom left" }}
-            initial={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, scaleX: 0.72, scaleY: 0.64, y: 18, borderRadius: 34 }
-            }
-            animate={
-              prefersReducedMotion
-                ? { opacity: 1 }
-                : { opacity: 1, scaleX: 1, scaleY: 1, y: 0, borderRadius: 20 }
-            }
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: 20 }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
             exit={
               prefersReducedMotion
-                ? { opacity: 0, pointerEvents: "none", transition: { duration: 0.14, ease: "easeOut" } }
+                ? {
+                    opacity: 0,
+                    pointerEvents: "none",
+                    transition: { duration: 0.14, ease: "easeOut" },
+                  }
                 : {
                     opacity: 0,
-                    scaleX: 0.76,
-                    scaleY: 0.68,
-                    y: 14,
-                    borderRadius: 32,
+                    scale: 0.92,
+                    y: 16,
                     pointerEvents: "none",
-                    transition: { duration: 0.2, ease: EASE_OUT },
+                    transition: { duration: 0.28, ease: SILK_EASE },
                   }
             }
             transition={prefersReducedMotion ? { duration: 0.14, ease: "easeOut" } : DROPLET_SPRING}
-            className={`floating-dock-surface pointer-events-auto relative overflow-hidden rounded-[20px] ${
+            className={`floating-dock-surface dock-card-sheen pointer-events-auto relative overflow-hidden rounded-[22px] ${
               isAudiblyPlaying
                 ? "border-[#C084FC]/32 shadow-[0_18px_42px_-14px_rgba(0,0,0,0.9),0_0_26px_-10px_rgba(139,92,246,0.42)]"
                 : ""
             }`}
           >
-            {/* Subtle one-shot amethyst liquid sheen pulse on droplet arrival */}
+            <span aria-hidden="true" className="glass-top-specular" />
+
+            {/* Compositor-only internal droplet bloom & sheen sweep (no backdrop-filter repainting) */}
             {!prefersReducedMotion ? (
-              <motion.span
-                aria-hidden="true"
-                initial={{ opacity: 0.65, scale: 0.88 }}
-                animate={{ opacity: 0, scale: 1.08 }}
-                transition={{ duration: 0.42, ease: EASE_OUT }}
-                className="pointer-events-none absolute -inset-2 z-0 rounded-[inherit] bg-[radial-gradient(circle_at_18%_82%,rgba(192,132,252,0.34)_0%,rgba(139,92,246,0.14)_42%,transparent_72%)]"
-              />
+              <>
+                <motion.span
+                  aria-hidden="true"
+                  initial={{ opacity: 0.72, scale: 0.78 }}
+                  animate={{ opacity: 0, scale: 1.18 }}
+                  transition={{ duration: 0.56, ease: SILK_EASE }}
+                  style={{ transformOrigin: "bottom left" }}
+                  className="pointer-events-none absolute -inset-3 z-0 rounded-[inherit] bg-[radial-gradient(circle_at_16%_84%,rgba(192,132,252,0.34)_0%,rgba(139,92,246,0.14)_44%,transparent_74%)]"
+                />
+                <motion.span
+                  aria-hidden="true"
+                  initial={{ opacity: 0.45, x: -18 }}
+                  animate={{ opacity: 0, x: 24 }}
+                  transition={{ duration: 0.52, ease: SILK_EASE }}
+                  className="pointer-events-none absolute inset-y-0 left-0 z-0 w-3/4 bg-[linear-gradient(108deg,transparent_0%,rgba(216,180,254,0.18)_48%,rgba(251,191,36,0.08)_60%,transparent_100%)]"
+                />
+              </>
             ) : null}
 
-            {/* Optional expandable controls tray (active playlist mode only) */}
-            <AnimatePresence initial={false}>
-              {!isStandby && expanded ? (
-                <motion.div
-                  key="dock-controls-tray"
-                  initial={
-                    prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scaleY: 0.88, y: 6 }
-                  }
-                  animate={
-                    prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scaleY: 1, y: 0 }
-                  }
-                  exit={
-                    prefersReducedMotion
-                      ? { opacity: 0, transition: { duration: 0.12, ease: "easeOut" } }
-                      : {
-                          opacity: 0,
-                          scaleY: 0.9,
-                          y: 4,
-                          transition: { duration: 0.15, ease: EASE_OUT },
-                        }
-                  }
-                  transition={
-                    prefersReducedMotion
-                      ? { duration: 0.12, ease: "easeOut" }
-                      : { duration: 0.18, ease: EASE_OUT }
-                  }
-                  style={{ transformOrigin: "bottom center" }}
-                  className="relative z-10 flex flex-col gap-2 border-b border-[#C084FC]/[0.12] px-2.5 py-2"
-                >
-                  {hasMultipleTracks ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={prevTrack}
-                        aria-label="Предыдущий трек"
-                        title="Предыдущий трек"
-                        className="player-icon-btn dock-icon-btn inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#C2B7D9]"
-                      >
-                        <SkipBack className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
+            {/* Smooth CSS grid-template-rows (0fr -> 1fr) expandable tray with zero height jump */}
+            {!isStandby && trayMounted ? (
+              <div
+                data-testid="dock-controls-tray"
+                data-tray-open={trayOpen ? "true" : "false"}
+                className="dock-tray-grid relative z-10"
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <div className="flex flex-col gap-2 border-b border-[#C084FC]/[0.12] px-2.5 py-2">
+                    {hasMultipleTracks ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={prevTrack}
+                          aria-label="Предыдущий трек"
+                          title="Предыдущий трек"
+                          className="player-icon-btn dock-icon-btn inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#C2B7D9]"
+                        >
+                          <SkipBack className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
 
-                      <span className="font-mono-meta text-[11px] tabular-nums text-[#B2A7C8]">
-                        {trackIndex + 1}/{trackCount}
-                      </span>
+                        <span className="font-mono-meta text-[11px] tabular-nums text-[#B2A7C8]">
+                          {trackIndex + 1}/{trackCount}
+                        </span>
 
-                      <button
-                        type="button"
-                        onClick={nextTrack}
-                        aria-label="Следующий трек"
-                        title="Следующий трек"
-                        className="player-icon-btn dock-icon-btn inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#C2B7D9]"
-                      >
-                        <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  ) : null}
+                        <button
+                          type="button"
+                          onClick={nextTrack}
+                          aria-label="Следующий трек"
+                          title="Следующий трек"
+                          className="player-icon-btn dock-icon-btn inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#C2B7D9]"
+                        >
+                          <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : null}
 
-                  <div className="flex items-center gap-2">
-                    <div className="player-range-wrap relative flex h-11 min-w-0 flex-1 items-center">
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none relative h-1 w-full overflow-hidden rounded-full bg-[#C084FC]/16"
-                      >
+                    <div className="flex items-center gap-2">
+                      <div className="player-range-wrap relative flex h-11 min-w-0 flex-1 items-center">
                         <div
-                          className="h-full w-full origin-left rounded-full bg-[#C084FC]/85"
-                          style={{ transform: `scaleX(${effectiveVolume})` }}
+                          aria-hidden="true"
+                          className="pointer-events-none relative h-1 w-full overflow-hidden rounded-full bg-[#C084FC]/16"
+                        >
+                          <div
+                            className="h-full w-full origin-left rounded-full bg-[#C084FC]/85"
+                            style={{ transform: `scaleX(${effectiveVolume})` }}
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={effectiveVolume}
+                          onChange={(event) => setVolume(Number(event.target.value))}
+                          aria-label="Громкость мини-плеера"
+                          aria-valuetext={`${Math.round(effectiveVolume * 100)}%`}
+                          className="player-range absolute inset-0 h-full w-full"
                         />
                       </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={effectiveVolume}
-                        onChange={(event) => setVolume(Number(event.target.value))}
-                        aria-label="Громкость мини-плеера"
-                        aria-valuetext={`${Math.round(effectiveVolume * 100)}%`}
-                        className="player-range absolute inset-0 h-full w-full"
-                      />
-                    </div>
 
-                    <span className="font-mono-meta shrink-0 text-[10px] tabular-nums text-[#9B8FB6]">
-                      {formatTrackTime(currentTime)} / {formatTrackTime(duration)}
-                    </span>
+                      <span className="font-mono-meta shrink-0 text-[10px] tabular-nums text-[#9B8FB6]">
+                        {formatTrackTime(currentTime)} / {formatTrackTime(duration)}
+                      </span>
+                    </div>
                   </div>
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
+                </div>
+              </div>
+            ) : null}
 
             {/* Primary compact corner row */}
             <div className="relative z-10 flex items-center gap-2 px-2.5 py-2">
@@ -313,7 +351,7 @@ export function FloatingMusicDock({ player, visible, onDismiss }: FloatingMusicD
                     className="player-icon-btn dock-icon-btn inline-flex h-11 w-11 items-center justify-center rounded-lg text-[#B2A7C8]"
                   >
                     <ChevronUp
-                      className={`h-3.5 w-3.5 transition-transform duration-150 ease-out ${
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ease-out ${
                         expanded ? "rotate-180" : "rotate-0"
                       }`}
                       aria-hidden="true"

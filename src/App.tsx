@@ -29,8 +29,8 @@ interface AppProps {
   config?: ProfileConfig;
 }
 
-const SCROLL_SPRING = { stiffness: 240, damping: 32, mass: 0.25 };
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const SCROLL_SPRING = { stiffness: 95, damping: 26, mass: 0.85 };
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const PLAYER_DISMISSED_STORAGE_KEY = "mybio.playerDismissed";
 
 function readPlayerDismissed(): boolean {
@@ -65,6 +65,7 @@ export function App({ config = defaultProfile }: AppProps) {
 
   const heroRef = useRef<HTMLElement | null>(null);
   const embeddedPlayerRef = useRef<HTMLElement | null>(null);
+  const embeddedPlayerPastTopRef = useRef(false);
   const seamZoneRef = useRef<HTMLDivElement | null>(null);
   const projectsSentinelRef = useRef<HTMLDivElement | null>(null);
   const navListRef = useRef<HTMLDivElement | null>(null);
@@ -242,7 +243,8 @@ export function App({ config = defaultProfile }: AppProps) {
     return () => observer.disconnect();
   }, [hasProjects, releaseScrollLock]);
 
-  // Show FloatingMusicDock only after the embedded BioCard player scrolls past the top edge (zero scroll setState)
+  // Show FloatingMusicDock only after the embedded BioCard player scrolls past the top edge,
+  // with a deadband hysteresis so tiny scroll wobbles near the boundary never flicker the dock.
   useEffect(() => {
     const target = embeddedPlayerRef.current;
     if (!target || typeof IntersectionObserver === "undefined") {
@@ -255,10 +257,29 @@ export function App({ config = defaultProfile }: AppProps) {
         if (!latest) return;
         const rect = latest.boundingClientRect;
         const isZeroRect = !rect || (rect.top === 0 && rect.bottom === 0 && rect.height === 0);
-        const pastTop = !latest.isIntersecting && (isZeroRect || rect.bottom <= 16);
-        setEmbeddedPlayerPastTop(pastTop);
+        const wasPastTop = embeddedPlayerPastTopRef.current;
+        let nextPastTop = wasPastTop;
+
+        if (!wasPastTop) {
+          if (!latest.isIntersecting && (isZeroRect || rect.bottom <= 0)) {
+            nextPastTop = true;
+          }
+        } else {
+          if (
+            (latest.isIntersecting &&
+              (isZeroRect || latest.intersectionRatio >= 0.18 || rect.bottom >= 36)) ||
+            (!latest.isIntersecting && !isZeroRect && rect.bottom > 44)
+          ) {
+            nextPastTop = false;
+          }
+        }
+
+        if (nextPastTop !== wasPastTop) {
+          embeddedPlayerPastTopRef.current = nextPastTop;
+          setEmbeddedPlayerPastTop(nextPastTop);
+        }
       },
-      { threshold: 0.01 },
+      { threshold: [0, 0.01, 0.18, 0.35] },
     );
 
     observer.observe(target);
@@ -374,6 +395,28 @@ export function App({ config = defaultProfile }: AppProps) {
             }
           />
         ) : null}
+
+        {/* Slow drifting obsidian-amethyst aurora washes (color-stops only, zero filter blur per G7) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none fixed inset-0 z-0 overflow-hidden ${
+            entered && !prefersReducedMotion ? "aurora-drift-a" : ""
+          }`}
+          style={{
+            background:
+              "radial-gradient(54% 46% at 18% 24%, rgba(139, 92, 246, 0.12) 0%, rgba(76, 29, 149, 0.05) 42%, transparent 74%), radial-gradient(40% 38% at 84% 76%, rgba(192, 132, 252, 0.08) 0%, transparent 70%)",
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none fixed inset-0 z-0 overflow-hidden ${
+            entered && !prefersReducedMotion ? "aurora-drift-b" : ""
+          }`}
+          style={{
+            background:
+              "radial-gradient(48% 42% at 82% 20%, rgba(167, 139, 250, 0.09) 0%, rgba(12, 7, 22, 0.03) 44%, transparent 74%), radial-gradient(36% 32% at 24% 84%, rgba(251, 191, 36, 0.045) 0%, transparent 70%)",
+          }}
+        />
 
         <ArcaneSigilBackdrop
           pointerX={pointerX}

@@ -184,6 +184,21 @@
   -webkit-backdrop-filter: blur(16px) saturate(125%);
 }
 
+/* Smooth jump-free grid-row expansion for FloatingMusicDock extra controls */
+.dock-tray-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease-out;
+}
+
+.dock-tray-grid[data-tray-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
 /* Obsidian-amethyst portfolio project card */
 .project-glass-card {
   background: linear-gradient(
@@ -577,6 +592,38 @@
   }
 }
 
+@keyframes aurora-drift-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    opacity: 0.88;
+  }
+  50% {
+    transform: translate3d(2.5%, -2%, 0) scale3d(1.06, 1.04, 1);
+    opacity: 1;
+  }
+}
+
+@keyframes aurora-drift-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(-2.5%, 2.2%, 0) scale3d(1.05, 1.07, 1);
+    opacity: 0.96;
+  }
+}
+
+.aurora-drift-a {
+  animation: aurora-drift-a 24s ease-in-out infinite;
+}
+
+.aurora-drift-b {
+  animation: aurora-drift-b 31s ease-in-out infinite;
+}
+
 @keyframes companion-snooze {
   0%,
   100% {
@@ -620,9 +667,10 @@
   border: 1px solid rgba(192, 132, 252, 0.3);
 }
 
-/* Restrained top-edge amethyst light sheen on BioCard and project cards (fine pointer only) */
+/* Restrained top-edge amethyst light sheen on BioCard, FloatingMusicDock, and project cards (fine pointer only) */
 .bio-card-sheen::before,
-.project-card-sheen::before {
+.project-card-sheen::before,
+.dock-card-sheen::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -649,10 +697,36 @@
   z-index: 30;
 }
 
+.glass-top-specular {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  left: 1.5rem;
+  right: 1.5rem;
+  height: 1px;
+  z-index: 25;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(216, 180, 254, 0.34) 42%,
+    rgba(251, 191, 36, 0.18) 58%,
+    transparent 100%
+  );
+  opacity: 0.55;
+  transition: opacity 240ms ease-out;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .bio-card-sheen:hover::before,
-  .project-card-sheen:hover::before {
+  .project-card-sheen:hover::before,
+  .dock-card-sheen:hover::before {
     opacity: 0.72;
+  }
+
+  .bio-card-sheen:hover > .glass-top-specular,
+  .project-card-sheen:hover > .glass-top-specular,
+  .dock-card-sheen:hover > .glass-top-specular {
+    opacity: 0.95;
   }
 
   .project-glass-card-featured.project-card-sheen::before {
@@ -677,11 +751,17 @@
   .animate-curtain-pulse,
   .sigil-spin-cw,
   .sigil-spin-ccw,
+  .aurora-drift-a,
+  .aurora-drift-b,
   .eq-bar-1,
   .eq-bar-2,
   .eq-bar-3 {
     animation: none;
     will-change: auto;
+  }
+
+  .dock-tray-grid {
+    transition: none;
   }
 
   .eq-bar {

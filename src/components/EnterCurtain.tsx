@@ -10,7 +10,7 @@ interface EnterCurtainProps {
   onEnter: () => void;
 }
 
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export function EnterCurtain({
   visible,
@@ -78,7 +78,7 @@ export function EnterCurtain({
                   opacity: 0,
                   scale: 1.05,
                   pointerEvents: "none",
-                  transition: { duration: 0.38, ease: EASE_OUT, pointerEvents: { duration: 0 } },
+                  transition: { duration: 0.46, ease: EASE_OUT, pointerEvents: { duration: 0 } },
                 }
           }
         >

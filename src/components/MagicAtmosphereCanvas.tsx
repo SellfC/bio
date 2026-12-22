@@ -37,10 +37,28 @@ interface SparkParticle {
   colorIdx: number;
 }
 
+interface GlyphRing {
+  active: boolean;
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+  startR: number;
+  endR: number;
+  alpha: number;
+  colorIdx: number;
+}
+
 const MAX_AMBIENT = 48;
 const MOBILE_AMBIENT = 24;
 const TRAIL_POOL_SIZE = 36;
 const BURST_POOL_SIZE = 48;
+const RING_POOL_SIZE = 10;
+const CONSTELLATION_RADIUS = 145;
+const CONSTELLATION_RADIUS_SQ = CONSTELLATION_RADIUS * CONSTELLATION_RADIUS;
+const CONSTELLATION_CHORD_SQ = 115 * 115;
+const RUNE_DASH = [4, 7];
+const EMPTY_DASH: number[] = [];
 
 const COLOR_PREFIXES = [
   "rgba(192,132,252,", // silver-amethyst
@@ -99,10 +117,29 @@ function createSparkPool(size: number): SparkParticle[] {
   return pool;
 }
 
+function createRingPool(size: number): GlyphRing[] {
+  const pool: GlyphRing[] = [];
+  for (let i = 0; i < size; i++) {
+    pool.push({
+      active: false,
+      x: 0,
+      y: 0,
+      life: 0,
+      maxLife: 0.62,
+      startR: 8,
+      endR: 60,
+      alpha: 0.36,
+      colorIdx: 0,
+    });
+  }
+  return pool;
+}
+
 /**
  * Lightweight 60fps Canvas2D Witch Hat Atelier atmosphere:
  * 3-depth floating ink motes & rare amber lantern sparks, fine-pointer micro-spark trail,
- * subtle music reactivity, and interactive click bursts (0 per-frame allocations).
+ * ultra-subtle cursor constellation threads, subtle music reactivity, and interactive click
+ * bursts with expanding glyph rings (0 per-frame allocations).
  */
 export function MagicAtmosphereCanvas({
   pointerX,
@@ -175,8 +212,10 @@ export function MagicAtmosphereCanvas({
     const ambientPool = createAmbientPool(width, height);
     const trailPool = createSparkPool(TRAIL_POOL_SIZE);
     const burstPool = createSparkPool(BURST_POOL_SIZE);
+    const ringPool = createRingPool(RING_POOL_SIZE);
     let trailHead = 0;
     let burstHead = 0;
+    let ringHead = 0;
     let burstSeed = 1;
 
     const spawnTrail = (x: number, y: number, vx: number, vy: number) => {
@@ -214,8 +253,26 @@ export function MagicAtmosphereCanvas({
       }
     };
 
+    const spawnRing = (x: number, y: number, palette: MagicBurstPalette | undefined) => {
+      const r = ringPool[ringHead];
+      ringHead = (ringHead + 1) % RING_POOL_SIZE;
+      r.active = true;
+      r.x = x;
+      r.y = y;
+      r.life = 0;
+      r.maxLife = 0.62;
+      r.startR = 8;
+      r.endR = 56 + (burstSeed % 15);
+      r.alpha = palette === "lantern" ? 0.34 : 0.38;
+      r.colorIdx = palette === "lantern" ? 2 : palette === "amethyst" ? 0 : burstSeed % 3 === 0 ? 2 : 0;
+    };
+
     const unsubscribeBurst = subscribeMagicBurst((event) => {
-      spawnBurst(event.x, event.y, event.palette, event.count ?? 12);
+      const count = event.count ?? 12;
+      spawnBurst(event.x, event.y, event.palette, count);
+      if (event.ring ?? count >= 6) {
+        spawnRing(event.x, event.y, event.palette);
+      }
     });
 
     let lastPtrX = -999;
@@ -290,6 +347,42 @@ export function MagicAtmosphereCanvas({
       }
     };
 
+    const renderRings = (dt: number) => {
+      const hasDash = typeof drawCtx.setLineDash === "function";
+      for (let i = 0; i < ringPool.length; i++) {
+        const ring = ringPool[i];
+        if (!ring.active) continue;
+        ring.life += dt;
+        if (ring.life >= ring.maxLife) {
+          ring.active = false;
+          continue;
+        }
+        const progress = ring.life / ring.maxLife;
+        const inv = 1 - progress;
+        const eased = 1 - inv * inv * inv;
+        const radius = ring.startR + (ring.endR - ring.startR) * eased;
+        const alpha = ring.alpha * inv * inv;
+        const prefix = COLOR_PREFIXES[ring.colorIdx];
+
+        drawCtx.lineWidth = 1.1;
+        drawCtx.strokeStyle = `${prefix}${alpha.toFixed(3)})`;
+        drawCtx.beginPath();
+        drawCtx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
+        drawCtx.stroke();
+
+        // Delicate inner dashed rune arc
+        if (hasDash) {
+          drawCtx.setLineDash(RUNE_DASH);
+          drawCtx.lineWidth = 0.8;
+          drawCtx.strokeStyle = `${prefix}${(alpha * 0.62).toFixed(3)})`;
+          drawCtx.beginPath();
+          drawCtx.arc(ring.x, ring.y, radius * 0.72, progress * 0.9, progress * 0.9 + Math.PI * 1.45);
+          drawCtx.stroke();
+          drawCtx.setLineDash(EMPTY_DASH);
+        }
+      }
+    };
+
     const tick = (now: number) => {
       if (disposed || document.hidden || !enteredRef.current) {
         stopLoop();
@@ -319,6 +412,17 @@ export function MagicAtmosphereCanvas({
 
       drawCtx.clearRect(0, 0, width, height);
 
+      const showConstellation = enablePointerRef.current && lastPtrX > -500;
+      let b1D = CONSTELLATION_RADIUS_SQ;
+      let b2D = CONSTELLATION_RADIUS_SQ;
+      let b3D = CONSTELLATION_RADIUS_SQ;
+      let b1X = 0;
+      let b1Y = 0;
+      let b2X = 0;
+      let b2Y = 0;
+      let b3X = 0;
+      let b3Y = 0;
+
       const count = width < 768 ? MOBILE_AMBIENT : MAX_AMBIENT;
       for (let i = 0; i < count; i++) {
         const m = ambientPool[i];
@@ -342,6 +446,34 @@ export function MagicAtmosphereCanvas({
         const alpha = Math.min(0.55, m.baseAlpha * twinkle * glowMul);
         const prefix = COLOR_PREFIXES[m.colorIdx];
 
+        if (showConstellation) {
+          const pdx = drawX - lastPtrX;
+          const pdy = drawY - lastPtrY;
+          const distSq = pdx * pdx + pdy * pdy;
+          if (distSq < b1D) {
+            b3D = b2D;
+            b3X = b2X;
+            b3Y = b2Y;
+            b2D = b1D;
+            b2X = b1X;
+            b2Y = b1Y;
+            b1D = distSq;
+            b1X = drawX;
+            b1Y = drawY;
+          } else if (distSq < b2D) {
+            b3D = b2D;
+            b3X = b2X;
+            b3Y = b2Y;
+            b2D = distSq;
+            b2X = drawX;
+            b2Y = drawY;
+          } else if (distSq < b3D) {
+            b3D = distSq;
+            b3X = drawX;
+            b3Y = drawY;
+          }
+        }
+
         // Soft outer halo (composited flat circles avoid expensive shadowBlur on Canvas2D)
         drawCtx.fillStyle = `${prefix}${(alpha * 0.26).toFixed(3)})`;
         drawCtx.beginPath();
@@ -354,8 +486,48 @@ export function MagicAtmosphereCanvas({
         drawCtx.fill();
       }
 
+      // Ultra-subtle zero-allocation constellation threads to nearest 2-3 motes near fine pointer
+      if (showConstellation && b1D < CONSTELLATION_RADIUS_SQ) {
+        drawCtx.lineWidth = 0.75;
+        const t1 = 1 - Math.sqrt(b1D) / CONSTELLATION_RADIUS;
+        drawCtx.strokeStyle = `rgba(216,180,254,${(t1 * t1 * 0.11).toFixed(3)})`;
+        drawCtx.beginPath();
+        drawCtx.moveTo(lastPtrX, lastPtrY);
+        drawCtx.lineTo(b1X, b1Y);
+        drawCtx.stroke();
+
+        if (b2D < CONSTELLATION_RADIUS_SQ) {
+          const t2 = 1 - Math.sqrt(b2D) / CONSTELLATION_RADIUS;
+          drawCtx.strokeStyle = `rgba(216,180,254,${(t2 * t2 * 0.095).toFixed(3)})`;
+          drawCtx.beginPath();
+          drawCtx.moveTo(lastPtrX, lastPtrY);
+          drawCtx.lineTo(b2X, b2Y);
+          drawCtx.stroke();
+
+          const cdx = b1X - b2X;
+          const cdy = b1Y - b2Y;
+          if (cdx * cdx + cdy * cdy < CONSTELLATION_CHORD_SQ) {
+            drawCtx.strokeStyle = `rgba(192,132,252,${(Math.min(t1, t2) * 0.08).toFixed(3)})`;
+            drawCtx.beginPath();
+            drawCtx.moveTo(b1X, b1Y);
+            drawCtx.lineTo(b2X, b2Y);
+            drawCtx.stroke();
+          }
+        }
+
+        if (b3D < CONSTELLATION_RADIUS_SQ) {
+          const t3 = 1 - Math.sqrt(b3D) / CONSTELLATION_RADIUS;
+          drawCtx.strokeStyle = `rgba(192,132,252,${(t3 * t3 * 0.08).toFixed(3)})`;
+          drawCtx.beginPath();
+          drawCtx.moveTo(lastPtrX, lastPtrY);
+          drawCtx.lineTo(b3X, b3Y);
+          drawCtx.stroke();
+        }
+      }
+
       renderPool(trailPool, dt, 2.8);
       renderPool(burstPool, dt, 2.4);
+      renderRings(dt);
 
       rafId = window.requestAnimationFrame(tick);
     };

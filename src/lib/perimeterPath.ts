@@ -9,10 +9,30 @@ export interface PerimeterPose {
   y: number;
   angleDeg: number;
   perimeter: number;
+  cornerProximity?: number;
 }
 
 const HALF_PI = Math.PI * 0.5;
 const RAD_TO_DEG = 180 / Math.PI;
+const EDGE_RAMP_PX = 6;
+
+/**
+ * Shortest signed angular delta in [-180, 180] degrees so corner/wrap transitions never snap 360°.
+ */
+export function wrapAngleDelta(fromDeg: number, toDeg: number): number {
+  let delta = (toDeg - fromDeg) % 360;
+  if (delta > 180) delta -= 360;
+  if (delta < -180) delta += 360;
+  return delta;
+}
+
+function edgeCornerRamp(posOnEdge: number, edgeLen: number): number {
+  if (edgeLen <= 0) return 1;
+  const distToEnd = Math.min(posOnEdge, edgeLen - posOnEdge);
+  if (distToEnd >= EDGE_RAMP_PX) return 0;
+  const t = 1 - Math.max(0, distToEnd) / EDGE_RAMP_PX;
+  return t * t * (3 - 2 * t) * 0.38;
+}
 
 export function getRoundedRectPerimeter(width: number, height: number, radius: number): number {
   const safeW = Math.max(0, width);
@@ -30,7 +50,7 @@ export function sampleRoundedRectPerimeter(
   radius: number,
   out?: PerimeterPose,
 ): PerimeterPose {
-  const target: PerimeterPose = out ?? { x: 0, y: 0, angleDeg: 0, perimeter: 0 };
+  const target: PerimeterPose = out ?? { x: 0, y: 0, angleDeg: 0, perimeter: 0, cornerProximity: 0 };
   const safeW = Math.max(0, width);
   const safeH = Math.max(0, height);
   const r = Math.max(0, Math.min(radius, safeW * 0.5, safeH * 0.5));
@@ -44,6 +64,7 @@ export function sampleRoundedRectPerimeter(
     target.x = safeW * 0.5;
     target.y = safeH * 0.5;
     target.angleDeg = 0;
+    target.cornerProximity = 0;
     return target;
   }
 
@@ -54,6 +75,7 @@ export function sampleRoundedRectPerimeter(
     target.x = r + s;
     target.y = 0;
     target.angleDeg = 0;
+    target.cornerProximity = edgeCornerRamp(s, topLen);
     return target;
   }
   s -= topLen;
@@ -65,6 +87,7 @@ export function sampleRoundedRectPerimeter(
     target.x = safeW - r + Math.cos(alpha) * r;
     target.y = r + Math.sin(alpha) * r;
     target.angleDeg = theta * RAD_TO_DEG;
+    target.cornerProximity = 0.38 + 0.62 * Math.sin(2 * theta);
     return target;
   }
   s -= arcLen;
@@ -74,6 +97,7 @@ export function sampleRoundedRectPerimeter(
     target.x = safeW;
     target.y = r + s;
     target.angleDeg = 90;
+    target.cornerProximity = edgeCornerRamp(s, sideLen);
     return target;
   }
   s -= sideLen;
@@ -84,6 +108,7 @@ export function sampleRoundedRectPerimeter(
     target.x = safeW - r + Math.cos(theta) * r;
     target.y = safeH - r + Math.sin(theta) * r;
     target.angleDeg = 90 + theta * RAD_TO_DEG;
+    target.cornerProximity = 0.38 + 0.62 * Math.sin(2 * theta);
     return target;
   }
   s -= arcLen;
@@ -93,6 +118,7 @@ export function sampleRoundedRectPerimeter(
     target.x = safeW - r - s;
     target.y = safeH;
     target.angleDeg = 180;
+    target.cornerProximity = edgeCornerRamp(s, topLen);
     return target;
   }
   s -= topLen;
@@ -104,6 +130,7 @@ export function sampleRoundedRectPerimeter(
     target.x = r + Math.cos(alpha) * r;
     target.y = safeH - r + Math.sin(alpha) * r;
     target.angleDeg = 180 + theta * RAD_TO_DEG;
+    target.cornerProximity = 0.38 + 0.62 * Math.sin(2 * theta);
     return target;
   }
   s -= arcLen;
@@ -113,6 +140,7 @@ export function sampleRoundedRectPerimeter(
     target.x = 0;
     target.y = safeH - r - s;
     target.angleDeg = 270;
+    target.cornerProximity = edgeCornerRamp(s, sideLen);
     return target;
   }
   s -= sideLen;
@@ -124,11 +152,13 @@ export function sampleRoundedRectPerimeter(
     target.x = r + Math.cos(alpha) * r;
     target.y = r + Math.sin(alpha) * r;
     target.angleDeg = 270 + theta * RAD_TO_DEG;
+    target.cornerProximity = 0.38 + 0.62 * Math.sin(2 * theta);
     return target;
   }
 
   target.x = r;
   target.y = 0;
   target.angleDeg = 0;
+  target.cornerProximity = 0;
   return target;
 }

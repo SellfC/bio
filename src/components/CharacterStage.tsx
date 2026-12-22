@@ -24,8 +24,8 @@ interface CharacterStageProps {
   onInteract: () => void;
 }
 
-const SPRING_PARALLAX = { stiffness: 120, damping: 22, mass: 0.65 };
-const SPRING_ENGAGE = { stiffness: 260, damping: 24, mass: 0.7 };
+const SPRING_PARALLAX = { stiffness: 92, damping: 24, mass: 0.82 };
+const SPRING_ENGAGE = { stiffness: 190, damping: 26, mass: 0.78 };
 
 export function CharacterStage({
   entered,

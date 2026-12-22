@@ -5,6 +5,8 @@ export interface MagicBurstEvent {
   y: number;
   palette?: MagicBurstPalette;
   count?: number;
+  /** Spawn an expanding Witch Hat Atelier glyph ring (defaults to true when count >= 6). */
+  ring?: boolean;
 }
 
 type BurstListener = (event: MagicBurstEvent) => void;
