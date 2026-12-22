@@ -324,6 +324,7 @@ export function BioCard({
 
   const handleCopyDiscord = useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (!profile.discord.tag.trim()) return;
       const targetBtn = event.currentTarget;
       const attemptId = ++copyAttemptRef.current;
       const ok = await copyToClipboard(profile.discord.tag);
@@ -364,6 +365,7 @@ export function BioCard({
   );
 
   const discordUrl = sanitizeExternalUrl(profile.discord.url);
+  const hasDiscordTag = profile.discord.tag.trim().length > 0;
   const githubUrl = sanitizeExternalUrl(profile.github?.url);
   const hasStatusText = profile.statusText.trim().length > 0;
   const hasBioText = profile.bio.trim().length > 0;
@@ -571,14 +573,70 @@ export function BioCard({
 
           {/* Contact links */}
           <nav aria-label="Ссылки и контакты" className="flex flex-col gap-2 sm:gap-2.5">
-            {/* Discord: click-to-copy + optional external link */}
-            <div className="flex items-stretch gap-2">
-              <button
-                type="button"
-                onClick={handleCopyDiscord}
-                title={profile.discord.hint}
-                aria-label={`Скопировать Discord: ${profile.discord.tag}`}
-                className="interactive-row group flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left"
+            {/* Discord: copy-to-clipboard when tag is set, or direct external link when only url is set */}
+            {hasDiscordTag ? (
+              <div className="flex items-stretch gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyDiscord}
+                  title={profile.discord.hint}
+                  aria-label={`Скопировать Discord: ${profile.discord.tag}`}
+                  className="interactive-row group flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left"
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
+                      <DiscordIcon className="h-[18px] w-[18px]" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-[#F4F0FA]">
+                        {profile.discord.label}
+                      </span>
+                      <span className="font-mono-meta block truncate text-xs text-[#B2A7C8]">
+                        {profile.discord.tag}
+                      </span>
+                    </span>
+                  </span>
+
+                  {/* Fixed-slot Copy/Check swap prevents row width jitter on click */}
+                  <span
+                    aria-hidden="true"
+                    className="inline-grid h-4 w-4 shrink-0 place-items-center text-[#9B8FB6]"
+                  >
+                    <Copy
+                      className={`col-start-1 row-start-1 h-4 w-4 transition-[opacity,transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] ${
+                        copiedDiscord ? "opacity-0 motion-safe:scale-75" : "scale-100 opacity-100"
+                      }`}
+                    />
+                    <Check
+                      className={`col-start-1 row-start-1 h-4 w-4 text-[#C084FC] transition-[opacity,transform] duration-150 ease-out ${
+                        copiedDiscord ? "scale-100 opacity-100" : "opacity-0 motion-safe:scale-75"
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                {discordUrl ? (
+                  <a
+                    href={discordUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Открыть профиль Discord"
+                    className="interactive-row group flex w-12 shrink-0 items-center justify-center rounded-2xl text-[#B2A7C8] hover:text-[#F4F0FA]"
+                  >
+                    <ArrowUpRight
+                      className="h-4 w-4 transition-[transform,color] duration-150 ease-out motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
+                      aria-hidden="true"
+                    />
+                  </a>
+                ) : null}
+              </div>
+            ) : discordUrl ? (
+              <a
+                href={discordUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Открыть профиль Discord"
+                className="interactive-row group flex items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5"
               >
                 <span className="flex min-w-0 items-center gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/12 text-[#C084FC] transition-colors duration-150 ease-out group-hover:bg-[#8B5CF6]/20">
@@ -589,44 +647,17 @@ export function BioCard({
                       {profile.discord.label}
                     </span>
                     <span className="font-mono-meta block truncate text-xs text-[#B2A7C8]">
-                      {profile.discord.tag}
+                      {profile.discord.handle || "Профиль"}
                     </span>
                   </span>
                 </span>
 
-                {/* Fixed-slot Copy/Check swap prevents row width jitter on click */}
-                <span
+                <ArrowUpRight
+                  className="h-4 w-4 shrink-0 text-[#9B8FB6] transition-[transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
                   aria-hidden="true"
-                  className="inline-grid h-4 w-4 shrink-0 place-items-center text-[#9B8FB6]"
-                >
-                  <Copy
-                    className={`col-start-1 row-start-1 h-4 w-4 transition-[opacity,transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] ${
-                      copiedDiscord ? "opacity-0 motion-safe:scale-75" : "scale-100 opacity-100"
-                    }`}
-                  />
-                  <Check
-                    className={`col-start-1 row-start-1 h-4 w-4 text-[#C084FC] transition-[opacity,transform] duration-150 ease-out ${
-                      copiedDiscord ? "scale-100 opacity-100" : "opacity-0 motion-safe:scale-75"
-                    }`}
-                  />
-                </span>
-              </button>
-
-              {discordUrl ? (
-                <a
-                  href={discordUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Открыть профиль Discord"
-                  className="interactive-row group flex w-12 shrink-0 items-center justify-center rounded-2xl text-[#B2A7C8] hover:text-[#F4F0FA]"
-                >
-                  <ArrowUpRight
-                    className="h-4 w-4 transition-[transform,color] duration-150 ease-out motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
-                    aria-hidden="true"
-                  />
-                </a>
-              ) : null}
-            </div>
+                />
+              </a>
+            ) : null}
 
             {/* Optional GitHub profile link */}
             {profile.github && githubUrl ? (

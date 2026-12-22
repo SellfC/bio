@@ -10,6 +10,7 @@ Local, watermark-free artwork from *Witch Hat Atelier* (*Tongari Boushi no Ateli
 | `olruggio-anime-full.png` | `1084x1640` | Transparent RGBA PNG (`54.4%` transparent) — Official anime character sheet | Alternate full-color Olruggio portrait / stage visual |
 | `brushbuddy-curled.png` | `699x565` | Transparent RGBA PNG (`64.8%` transparent) — Official *Archives 2026* Brushbuddy ink art | Orbiting Brushbuddy around the «Весь GitHub» button (`profile.projectsSection.companionArt`) |
 | `brushbuddy-crawler.png` | `720x439` | Transparent RGBA PNG (`68.1%` transparent) — Side-view crawling white Brushbuddy in monochrome *Witch Hat Atelier* ink style (`src/assets/raw/brushbuddy-crawler-raw.jpg`) | Scroll-driven seam-line crawler between Hero and Projects (`profile.scrollCompanion`) |
+| `track-kino-prosnis.jpg` | `320x180` | RGB JPEG extracted from `covr` atom of `public/audio/kino-prosnis.m4a` | Embedded cover art for the `Кино — Проснись` track |
 
 Companion cutout generated from the owner's uploaded paper reference (`src/assets/raw/brushbuddies-raw.jpg`):
 - `../brushbuddies.png` (`315x330` RGBA) — reproduced via `python scripts/process_brushbuddy.py`.

@@ -6,7 +6,7 @@ Personal dark obsidian-amethyst bio & scroll-portfolio site (`Vite + React 19 + 
 | ID | Component | State | Evidence |
 |---|---|---|---|
 | S1 | Character RGBA cutout & weight map (`scripts/process_character.py`) | ok | 563x889 halo-free RGBA (`100%` interior white, `<148` hair barrier + `ink_solid=14`, `hair_outer_fringe_mean_luma=9.37`) + RGBA weights (`[180..255]`, eyes `R=0`, feet `B=0`) |
-| S2 | Profile, playlist & portfolio config (`src/config/profile.ts`) | ok | `tsc --noEmit` + Vitest 27/27 (`resolvePublicAsset`, `sanitizeExternalUrl`, `resolveOptionalImage`, `curatedArt`) |
+| S2 | Profile, playlist & portfolio config (`src/config/profile.ts`) | ok | Owner data live (`Sell`, `18 лет`, `Сон, музыка, дота, учеба.`, direct Discord link, `@SellfC`, `@DanyaDart`, FunPay `3643760`, `Кино — Проснись` active track + extracted cover, `Sell Bio` + 2 slots); `tsc --noEmit` + Vitest `59/59` |
 | S3 | Interactive bio stage (`EnterCurtain`, `OlruggioRig`, `CharacterStage`, `BioCard`, `BrushbuddiesRig`) | ok | Wide Hero (`max-w-6xl`/`1260px`, `md:items-center`, `BioCard` `md:-mt-4 lg:-mt-6`), mobile poster (`w-[228..276px]`, `-mb-8..-10`, `32px` cloak tuck behind `BioCard`, `nav` gap `296.6/328.2/97.6px` @ `375/430/768px`), touch-native ambient Lissajous light + `mobile-specular-sweep` + `scrollTiltX` (`±2.2°`) + `OlruggioRig` `swipeWind`; live QA PASS (`0` errors) |
 | S4 | GitHub Pages build & workflow (`vite.config.ts`, `deploy.yml`) | ok | `tsc` + Vitest `50/50` + `vite build` (`4.61s`) exit 0; strict `/bio/` QA (`31/31` HTTP 200, `0` leaks, `0` 404s) + root `50/50` HTTP 200 |
 | S5 | Brushbuddies cutout (`scripts/process_brushbuddy.py`) & curated art (`src/assets/art/`) | ok | 315x330 RGBA Brushbuddies + 6 clean local Witch Hat Atelier arts (incl. `brushbuddy-crawler.png`) |
@@ -21,7 +21,7 @@ Wave 8 (mobile poster overhaul + touch-native living motion) is **SHIP**: enlarg
 ## Next
 | ID | Task | Why / blocked on |
 |---|---|---|
-| P1 | Replace placeholder nickname, age, bio, Discord, GitHub, Telegram, FunPay, playlist tracks, and projects in `src/config/profile.ts` | Owner data left as typed templates |
+| P1 | Replace the 2 placeholder project slots (`project-slot-1`, `project-slot-2`) in `src/config/profile.ts` with real projects when ready | Owner profile, contacts, and first track (`Кино — Проснись`) are populated |
 | P2 | Optional physical mobile hardware touch & iOS Safari safe-area check + Slow 4G CLS / live `axe-core` pass | Sandbox `webview_browser` lacks `pointer: coarse`, Slow 4G throttling, `emulateMedia`, and `page.evaluate` |
 
 Retired: **P3** (Wave 3 live browser QA completed across `1440`/`768`/`375px` and `/bio/` subpath)

@@ -135,6 +135,32 @@ describe("resolvePublicAsset and URL/time helpers", () => {
   });
 });
 
+const discordCopyConfig: ProfileConfig = {
+  ...profile,
+  discord: {
+    label: "Discord",
+    tag: "sell_test",
+    url: "",
+    hint: "Нажми, чтобы скопировать",
+  },
+};
+
+const standbyPlaylistConfig: ProfileConfig = {
+  ...profile,
+  playlist: {
+    ...profile.playlist,
+    tracks: [
+      {
+        id: "standby-slot",
+        title: "Standby Slot",
+        artist: "Исполнитель",
+        src: "",
+        cover: curatedArt.olruggioAtelierLantern,
+      },
+    ],
+  },
+};
+
 describe("Bio site interactions and invariants", () => {
   const writeTextMock = vi.fn<(_text: string) => Promise<void>>();
 
@@ -207,16 +233,16 @@ describe("Bio site interactions and invariants", () => {
   });
 
   it("copies Discord tag to clipboard and shows confirmation toast without error", async () => {
-    render(<App />);
+    render(<App config={discordCopyConfig} />);
     fireEvent.keyDown(window, { key: "Enter" });
 
     const discordBtn = await screen.findByRole("button", {
-      name: new RegExp(`Скопировать Discord: ${profile.discord.tag}`, "i"),
+      name: new RegExp(`Скопировать Discord: ${discordCopyConfig.discord.tag}`, "i"),
     });
     fireEvent.click(discordBtn);
 
     await waitFor(() => {
-      expect(writeTextMock).toHaveBeenCalledWith(profile.discord.tag);
+      expect(writeTextMock).toHaveBeenCalledWith(discordCopyConfig.discord.tag);
     });
     expect(await screen.findByText(/Discord скопирован/i)).toBeInTheDocument();
   });
@@ -226,11 +252,11 @@ describe("Bio site interactions and invariants", () => {
     // Force legacy execCommand fallback to return false in jsdom
     document.execCommand = vi.fn().mockReturnValue(false);
 
-    render(<App />);
+    render(<App config={discordCopyConfig} />);
     fireEvent.keyDown(window, { key: "Enter" });
 
     const discordBtn = await screen.findByRole("button", {
-      name: new RegExp(`Скопировать Discord: ${profile.discord.tag}`, "i"),
+      name: new RegExp(`Скопировать Discord: ${discordCopyConfig.discord.tag}`, "i"),
     });
     fireEvent.click(discordBtn);
 
@@ -262,24 +288,48 @@ describe("Bio site interactions and invariants", () => {
     expect(within(bioCard2).queryByRole("link", { name: /GitHub/i })).not.toBeInTheDocument();
   });
 
-  it("renders optional Discord profile link only when discord.url is provided", async () => {
-    const { unmount } = render(<App />);
+  it("renders Discord in direct-link, tag-only, and tag+url modes cleanly", async () => {
+    // Owner default: url-only direct link without copy button
+    const defaultRun = render(<App />);
     fireEvent.keyDown(window, { key: "Enter" });
+    const directLink = await screen.findByRole("link", {
+      name: /Открыть профиль Discord/i,
+    });
+    expect(directLink).toHaveAttribute("href", "https://discord.com/users/784052525648314409");
+    expect(directLink).toHaveAttribute("target", "_blank");
+    expect(directLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByRole("button", { name: /Скопировать Discord/i })).not.toBeInTheDocument();
+    defaultRun.unmount();
+
+    // Tag-only: copy button without external link
+    const tagOnlyRun = render(<App config={discordCopyConfig} />);
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(
+      screen.getByRole("button", {
+        name: new RegExp(`Скопировать Discord: ${discordCopyConfig.discord.tag}`, "i"),
+      }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: /Открыть профиль Discord/i }),
     ).not.toBeInTheDocument();
-    unmount();
+    tagOnlyRun.unmount();
 
+    // Tag + url: both copy button and external link
     const configWithDiscordUrl: ProfileConfig = {
-      ...profile,
+      ...discordCopyConfig,
       discord: {
-        ...profile.discord,
+        ...discordCopyConfig.discord,
         url: "https://discord.com/users/123456789",
       },
     };
     render(<App config={configWithDiscordUrl} />);
     fireEvent.keyDown(window, { key: "Enter" });
 
+    expect(
+      screen.getByRole("button", {
+        name: new RegExp(`Скопировать Discord: ${discordCopyConfig.discord.tag}`, "i"),
+      }),
+    ).toBeInTheDocument();
     const discordExternal = await screen.findByRole("link", {
       name: /Открыть профиль Discord/i,
     });
@@ -376,7 +426,7 @@ describe("Bio site interactions and invariants", () => {
     expect(within(bioCard).queryByRole("link", { name: /GitHub/i })).not.toBeInTheDocument();
     // Only MusicPlayer title/subtitle paragraphs exist inside BioCard when bio/status are blank
     expect(within(bioCard).queryByText(profile.bio)).not.toBeInTheDocument();
-    expect(within(bioCard).queryByText(profile.statusText)).not.toBeInTheDocument();
+    expect(within(bioCard).queryByText("ночной режим")).not.toBeInTheDocument();
     unmount();
 
     const extremeValidConfig: ProfileConfig = {
@@ -429,11 +479,11 @@ describe("Bio site interactions and invariants", () => {
       );
     document.execCommand = vi.fn().mockReturnValue(false);
 
-    render(<App />);
+    render(<App config={discordCopyConfig} />);
     fireEvent.keyDown(window, { key: "Enter" });
 
     const discordBtn = await screen.findByRole("button", {
-      name: new RegExp(`Скопировать Discord: ${profile.discord.tag}`, "i"),
+      name: new RegExp(`Скопировать Discord: ${discordCopyConfig.discord.tag}`, "i"),
     });
 
     fireEvent.click(discordBtn);
@@ -522,7 +572,7 @@ describe("MusicPlayer standby and active playlist modes", () => {
     vi.stubGlobal("Audio", audioCtorSpy);
 
     try {
-      render(<App />);
+      render(<App config={standbyPlaylistConfig} />);
       fireEvent.keyDown(window, { key: "Enter" });
 
       const playerFooter = screen.getByRole("contentinfo", { name: /Музыкальный плеер/i });
@@ -928,13 +978,13 @@ describe("ProjectsSection, portfolio navigation, and Brushbuddy accent", () => {
     fireEvent.click(botFilterBtn);
     expect(botFilterBtn).toHaveAttribute("aria-pressed", "true");
     expect(allFilterBtn).toHaveAttribute("aria-pressed", "false");
-    expect(within(projectsSection).getByText("Atelier Relay Bot")).toBeInTheDocument();
-    expect(within(projectsSection).queryByText("Obsidian Bio")).not.toBeInTheDocument();
+    expect(within(projectsSection).getByText("Скоро — бот / утилита")).toBeInTheDocument();
+    expect(within(projectsSection).queryByText("Sell Bio")).not.toBeInTheDocument();
 
     // Filter back to "Все"
     fireEvent.click(allFilterBtn);
-    expect(within(projectsSection).getByText("Obsidian Bio")).toBeInTheDocument();
-    expect(within(projectsSection).getByText("Sprite Cutout Pipeline")).toBeInTheDocument();
+    expect(within(projectsSection).getByText("Sell Bio")).toBeInTheDocument();
+    expect(within(projectsSection).getByText("Скоро — эксперимент")).toBeInTheDocument();
   });
 
   it("rejects unsafe project URLs, renders optional previewImage, and responds cleanly to curled Brushbuddy taps", () => {
@@ -3088,7 +3138,7 @@ describe("Wave 6: FloatingMusicDock, droplet scroll handoff, dismiss & restore",
     const OriginalIO = globalThis.IntersectionObserver;
     const spyIo = installSpyIO();
     try {
-      render(<App />);
+      render(<App config={standbyPlaylistConfig} />);
       expect(screen.queryByTestId("floating-music-dock")).not.toBeInTheDocument();
 
       // Past top before Enter still keeps dock hidden
@@ -3429,12 +3479,12 @@ describe("Wave 7: silky motion tuning, IO hysteresis, glyph rings & ink seam glo
     });
 
     try {
-      render(<App />);
+      render(<App config={discordCopyConfig} />);
       fireEvent.keyDown(window, { key: "Enter" });
       received.length = 0;
 
       const copyBtn = screen.getByRole("button", {
-        name: new RegExp(`Скопировать Discord: ${profile.discord.tag}`, "i"),
+        name: new RegExp(`Скопировать Discord: ${discordCopyConfig.discord.tag}`, "i"),
       });
       // Give element non-zero rect in JSDOM so emitBurstFromElement dispatches
       vi.spyOn(copyBtn, "getBoundingClientRect").mockReturnValue({
@@ -3710,6 +3760,55 @@ describe("Wave 8: mobile poster composition, touch-native living motion & ambien
         writable: true,
         value: origMatchMedia,
       });
+    }
+  });
+
+  it("loads Sell owner profile, real external links, and active Кино — Проснись track with extracted cover", () => {
+    const OriginalAudio = globalThis.Audio;
+    const createdAudios: MockAudioElement[] = [];
+    class TrackedAudio extends MockAudioElement {
+      constructor(src = "") {
+        super(src);
+        createdAudios.push(this);
+      }
+    }
+    vi.stubGlobal("Audio", TrackedAudio);
+
+    try {
+      render(<App />);
+      fireEvent.keyDown(window, { key: "Enter" });
+
+      const bioCard = screen.getByRole("region", { name: "Профиль Sell" });
+      expect(within(bioCard).getByText("Sell")).toBeInTheDocument();
+      expect(within(bioCard).getByText("18 лет")).toBeInTheDocument();
+      expect(within(bioCard).getByText("Сон, музыка, дота, учеба.")).toBeInTheDocument();
+
+      expect(within(bioCard).getByRole("link", { name: /Открыть профиль Discord/i })).toHaveAttribute(
+        "href",
+        "https://discord.com/users/784052525648314409",
+      );
+      expect(within(bioCard).getByRole("link", { name: /GitHub/i })).toHaveAttribute(
+        "href",
+        "https://github.com/SellfC",
+      );
+      expect(within(bioCard).getByRole("link", { name: /Telegram/i })).toHaveAttribute(
+        "href",
+        "https://t.me/DanyaDart",
+      );
+      expect(within(bioCard).getByRole("link", { name: /FunPay/i })).toHaveAttribute(
+        "href",
+        "https://funpay.com/users/3643760/",
+      );
+
+      const playerFooter = screen.getByRole("contentinfo", { name: /Музыкальный плеер/i });
+      expect(playerFooter).toHaveAttribute("data-player-mode", "active");
+      expect(within(playerFooter).getByText("Проснись")).toBeInTheDocument();
+      expect(within(playerFooter).getByText("Кино")).toBeInTheDocument();
+      expect(playerFooter.querySelector("img")).toHaveAttribute("src");
+      expect(createdAudios).toHaveLength(1);
+      expect(createdAudios[0].src).toBe(resolvePublicAsset("audio/kino-prosnis.m4a"));
+    } finally {
+      vi.stubGlobal("Audio", OriginalAudio);
     }
   });
 });

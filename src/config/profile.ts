@@ -7,6 +7,7 @@ import olruggioSittingArt from "../assets/art/olruggio-sitting-manga.png";
 import olruggioAnimeArt from "../assets/art/olruggio-anime-full.png";
 import brushbuddyCurledArt from "../assets/art/brushbuddy-curled.png";
 import brushbuddyCrawlerArt from "../assets/art/brushbuddy-crawler.png";
+import trackKinoProsnisCover from "../assets/art/track-kino-prosnis.jpg";
 import avatarYawn from "../assets/raw/avatar-yawn.jpg";
 
 /**
@@ -32,8 +33,10 @@ export const curatedArt = {
 
 export interface DiscordContact {
   label: string;
-  /** Ник для копирования в буфер обмена */
+  /** Ник для копирования в буфер обмена (оставьте пустым "", чтобы показать прямую ссылку по url) */
   tag: string;
+  /** Подпись для режима прямой ссылки (когда tag пустой) */
+  handle?: string;
   /** Опциональная ссылка на профиль или сервер Discord (оставьте пустой, если не нужна) */
   url?: string;
   hint: string;
@@ -177,11 +180,11 @@ export interface ProfileConfig {
  * компоненты обновятся автоматически.
  */
 export const profile: ProfileConfig = {
-  pageTitle: "nightowl — bio & projects",
-  nickname: "nightowl", // [ЗАМЕНИ] ваш ник
-  age: "19 лет", // [ЗАМЕНИ] ваш возраст или ""
-  statusText: "ночной режим",
-  bio: "Тихий профиль в сети. Код по ночам, веб-инструменты, игры и немного магии.",
+  pageTitle: "Sell — bio & projects",
+  nickname: "Sell",
+  age: "18 лет",
+  statusText: "",
+  bio: "Сон, музыка, дота, учеба.",
   avatar: avatarYawn,
   entry: {
     prompt: "Нажми, чтобы войти",
@@ -216,27 +219,28 @@ export const profile: ProfileConfig = {
   cardBackdropTone: "ink",
   discord: {
     label: "Discord",
-    tag: "your_discord", // [ЗАМЕНИ] ваш Discord-ник для копирования
-    url: "", // [ОПЦИОНАЛЬНО] ссылка вида "https://discord.com/users/..."
-    hint: "Нажми, чтобы скопировать",
+    tag: "",
+    handle: "Профиль",
+    url: "https://discord.com/users/784052525648314409",
+    hint: "Открыть профиль Discord",
   },
   github: {
     label: "GitHub",
-    handle: "@your_github", // [ЗАМЕНИ] ваш GitHub @handle
-    url: "https://github.com/your_github", // [ЗАМЕНИ] ссылка на профиль GitHub или "" чтобы скрыть
+    handle: "@SellfC",
+    url: "https://github.com/SellfC",
   },
   links: [
     {
       id: "telegram",
       label: "Telegram",
-      handle: "@your_telegram", // [ЗАМЕНИ] ваш @username
-      url: "https://t.me/your_telegram", // [ЗАМЕНИ] ссылка на Telegram
+      handle: "@DanyaDart",
+      url: "https://t.me/DanyaDart",
     },
     {
       id: "funpay",
       label: "FunPay",
       handle: "Профиль и отзывы",
-      url: "https://funpay.com/users/000000/", // [ЗАМЕНИ] ссылка на ваш FunPay
+      url: "https://funpay.com/users/3643760/",
     },
   ],
   playlist: {
@@ -247,12 +251,11 @@ export const profile: ProfileConfig = {
     standbySubtitle: "Плейлист пока пуст",
     tracks: [
       {
-        id: "night-atelier",
-        title: "Night Atelier", // [ЗАМЕНИ] название трека
-        artist: "Исполнитель", // [ЗАМЕНИ] автор трека
-        // Положите .mp3/.ogg в public/audio/track.mp3 и укажите "audio/track.mp3"
-        src: "",
-        cover: curatedArt.olruggioAtelierLantern,
+        id: "kino-prosnis",
+        title: "Проснись",
+        artist: "Кино",
+        src: "audio/kino-prosnis.m4a",
+        cover: trackKinoProsnisCover,
       },
     ],
   },
@@ -280,50 +283,35 @@ export const profile: ProfileConfig = {
   },
   projects: [
     {
-      id: "obsidian-bio",
-      title: "Obsidian Bio", // [ЗАМЕНИ] название вашего проекта
+      id: "bio-site",
+      title: "Sell Bio",
       summary:
         "Персональная страница-визитка и портфолио с WebGL2-деформацией персонажа, стеклянной карточкой и встроенным аудиоплеером.",
       category: "web",
       stack: ["React 19", "TypeScript", "WebGL2", "Tailwind v4", "Framer Motion"],
-      repoUrl: "https://github.com/your_github/mybio_site", // [ЗАМЕНИ]
-      liveUrl: "https://your_github.github.io/mybio_site/", // [ЗАМЕНИ]
+      repoUrl: "https://github.com/SellfC/bio",
+      liveUrl: "https://sellfc.github.io/bio/",
       featured: true,
       year: "2026",
     },
     {
-      id: "atelier-relay-bot",
-      title: "Atelier Relay Bot", // [ЗАМЕНИ]
-      summary:
-        "Асинхронный бот для Discord и Telegram с уведомлениями о сделках, статусами серверов и гибкими правами по ролям.",
+      id: "project-slot-1",
+      title: "Скоро — бот / утилита",
+      summary: "Слот под будущий проект: здесь появится бот или небольшой инструмент.",
       category: "bot",
-      stack: ["Python", "aiogram", "discord.py", "SQLite"],
-      repoUrl: "https://github.com/your_github/atelier-relay-bot", // [ЗАМЕНИ]
-      year: "2025",
-    },
-    {
-      id: "sprite-cutout-pipeline",
-      title: "Sprite Cutout Pipeline", // [ЗАМЕНИ]
-      summary:
-        "Инструмент для вырезки персонажей со сканов без белого ореола и автоматической генерации RGBA-карт весов для 2D-анимации.",
-      category: "tool",
-      stack: ["Python", "Pillow", "NumPy", "SciPy"],
-      repoUrl: "https://github.com/your_github/sprite-cutout-pipeline", // [ЗАМЕНИ]
+      stack: ["В разработке"],
       year: "2026",
     },
     {
-      id: "nightshift-dotfiles",
-      title: "Nightshift Dotfiles", // [ЗАМЕНИ]
-      summary:
-        "Конфигурации терминала, редактора и скриптов автоматизации в единой тёмной палитре для быстрой настройки рабочего окружения.",
-      category: "github",
-      stack: ["Lua", "PowerShell", "Shell", "GitHub Actions"],
-      repoUrl: "https://github.com/your_github/nightshift-dotfiles", // [ЗАМЕНИ]
-      liveUrl: "https://your_github.github.io/nightshift-dotfiles/", // [ЗАМЕНИ]
-      year: "2025",
+      id: "project-slot-2",
+      title: "Скоро — эксперимент",
+      summary: "Заглушка под будущий скрипт, pet-проект или учебную работу.",
+      category: "tool",
+      stack: ["В разработке"],
+      year: "2026",
     },
   ],
-  repoName: "mybio_site",
+  repoName: "bio",
 };
 
 /**
