@@ -11,6 +11,7 @@ import {
   degToRad,
   drawRigHierarchy,
   isDebugRigEnabled,
+  isNearViewportOnMount,
   loadRigImage,
   resetBoneTransform,
   type Affine2D,
@@ -35,6 +36,9 @@ export interface BrushbuddiesRigProps {
   className?: string;
   onRigStateChange?: (active: boolean) => void;
 }
+
+const MIN_ACTIVE_FRAME_MS = 15.5;
+const MIN_IDLE_FRAME_MS = 32.0;
 
 /**
  * Multi-layer 60fps Canvas2D articulated rig for the perched Brushbuddies pair.
@@ -211,10 +215,13 @@ export function BrushbuddiesRig({
     let disposed = false;
     let rafId = 0;
     let isRunning = false;
-    let isVisible = true;
+    let isVisible = isNearViewportOnMount(container);
     let assetsLoaded = false;
     let simTime = 0;
-    let lastTimestamp = 0;
+    let lastDrawTime = 0;
+    let lastPtrActivityMs = 0;
+    let prevTargetPtrX = 0;
+    let prevTargetPtrY = 0;
     let smoothPtrX = 0;
     let smoothPtrY = 0;
     let prevPtrX = 0;
@@ -226,7 +233,7 @@ export function BrushbuddiesRig({
 
     const resizeCanvas = () => {
       if (disposed) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const layoutW = container.clientWidth || width;
       const layoutH = container.clientHeight || height;
       const targetW = Math.max(1, Math.round(layoutW * dpr));
@@ -336,7 +343,7 @@ export function BrushbuddiesRig({
         rafId = 0;
       }
       isRunning = false;
-      lastTimestamp = 0;
+      lastDrawTime = 0;
       container.dataset.rigLoop = "paused";
     };
 
@@ -345,11 +352,40 @@ export function BrushbuddiesRig({
         stopLoop();
         return;
       }
+
+      const curPtrX =
+        enablePointerRef.current && pointerXRef.current ? pointerXRef.current.get() : 0;
+      const curPtrY =
+        enablePointerRef.current && pointerYRef.current ? pointerYRef.current.get() : 0;
+      if (
+        Math.abs(curPtrX - prevTargetPtrX) > 0.002 ||
+        Math.abs(curPtrY - prevTargetPtrY) > 0.002
+      ) {
+        prevTargetPtrX = curPtrX;
+        prevTargetPtrY = curPtrY;
+        lastPtrActivityMs = now;
+      }
+
+      const isActive =
+        simTime < 1.2 ||
+        engagedRef.current ||
+        excitementRef.current > 0.02 ||
+        pendingExciteImpulseRef.current > 0 ||
+        extraOverlays[0].opacity > 0.01 ||
+        extraOverlays[1].opacity > 0.01 ||
+        now - lastPtrActivityMs < 1200;
+      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
+
+      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       const dt =
-        lastTimestamp === 0
+        lastDrawTime === 0
           ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastTimestamp) / 1000));
-      lastTimestamp = now;
+          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
+      lastDrawTime = now;
       simTime += dt;
 
       evaluatePose(dt);
@@ -369,7 +405,7 @@ export function BrushbuddiesRig({
         return;
       }
       isRunning = true;
-      lastTimestamp = 0;
+      lastDrawTime = 0;
       container.dataset.rigLoop = "running";
       rafId = window.requestAnimationFrame(tick);
     };
@@ -487,7 +523,7 @@ export function BrushbuddiesRig({
         <canvas
           ref={canvasRef}
           aria-hidden="true"
-          className={`companion-shadow pointer-events-none absolute inset-0 block h-full w-full ${
+          className={`pointer-events-none absolute inset-0 block h-full w-full ${
             showRig ? "opacity-100" : "opacity-0"
           }`}
         />

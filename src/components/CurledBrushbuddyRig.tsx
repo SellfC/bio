@@ -10,6 +10,7 @@ import {
   degToRad,
   drawRigHierarchy,
   isDebugRigEnabled,
+  isNearViewportOnMount,
   loadRigImage,
   resetBoneTransform,
   type Affine2D,
@@ -23,6 +24,7 @@ export interface CurledBrushbuddyRigProps {
   alt: string;
   width: number;
   height: number;
+  entered?: boolean;
   isHovered: boolean;
   tapCount: number;
   pointerX?: MotionValue<number>;
@@ -38,6 +40,8 @@ export interface CurledBrushbuddyRigProps {
 const BLEED_PCT = 14;
 const CANVAS_PCT = 100 + BLEED_PCT * 2;
 const INSET_PAD = BLEED_PCT / CANVAS_PCT;
+const MIN_ACTIVE_FRAME_MS = 15.5;
+const MIN_IDLE_FRAME_MS = 32.0;
 
 /**
  * Multi-layer 60fps Canvas2D rig for the snoozing curled Brushbuddy in `ProjectsSection`.
@@ -51,6 +55,7 @@ export function CurledBrushbuddyRig({
   alt,
   width,
   height,
+  entered = true,
   isHovered,
   tapCount,
   pointerX,
@@ -67,6 +72,7 @@ export function CurledBrushbuddyRig({
   const [rigReady, setRigReady] = useState(false);
   const debugEnabled = useMemo(() => isDebugRigEnabled(), []);
 
+  const enteredRef = useRef(entered);
   const hoveredRef = useRef(isHovered);
   const enablePointerRef = useRef(enablePointerFx);
   const pointerXRef = useRef(pointerX);
@@ -77,13 +83,19 @@ export function CurledBrushbuddyRig({
   const pendingWakeImpulseRef = useRef(0);
   const prevTapRef = useRef(tapCount);
   const prevHoveredRef = useRef(isHovered);
+  const syncLoopRef = useRef<(() => void) | null>(null);
 
+  enteredRef.current = entered;
   hoveredRef.current = isHovered;
   enablePointerRef.current = enablePointerFx;
   pointerXRef.current = pointerX;
   pointerYRef.current = pointerY;
   facingRef.current = facingScaleX;
   crawlSpeedRef.current = crawlSpeed;
+
+  useEffect(() => {
+    syncLoopRef.current?.();
+  }, [entered]);
 
   const showRig = !prefersReducedMotion && rigReady;
 
@@ -185,11 +197,11 @@ export function CurledBrushbuddyRig({
     let disposed = false;
     let rafId = 0;
     let isRunning = false;
-    let isVisible = true;
+    let isVisible = isNearViewportOnMount(container);
     let assetsLoaded = false;
     let simTime = 0;
     let crawlPhase = 0;
-    let lastTimestamp = 0;
+    let lastDrawTime = 0;
     let smoothPtrX = 0;
     let smoothPtrY = 0;
     let awakeBlend = 0;
@@ -200,7 +212,7 @@ export function CurledBrushbuddyRig({
 
     const resizeCanvas = () => {
       if (disposed) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const baseW = container.clientWidth || width;
       const baseH = container.clientHeight || height;
       const targetW = Math.max(1, Math.round(baseW * (CANVAS_PCT / 100) * dpr));
@@ -311,26 +323,45 @@ export function CurledBrushbuddyRig({
       });
     };
 
+    const shouldRun = () =>
+      !disposed && assetsLoaded && enteredRef.current && isVisible && !document.hidden;
+
     const stopLoop = () => {
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
       isRunning = false;
-      lastTimestamp = 0;
+      lastDrawTime = 0;
       container.dataset.rigLoop = "paused";
     };
 
     const tick = (now: number) => {
-      if (disposed || !isVisible || document.hidden) {
+      if (!shouldRun()) {
         stopLoop();
         return;
       }
+
+      const speedNow = crawlSpeedRef.current ? Math.max(0, crawlSpeedRef.current.get()) : 0;
+      const isActive =
+        simTime < 1.2 ||
+        hoveredRef.current ||
+        awakeHoldRef.current > 0 ||
+        awakeBlend > 0.02 ||
+        pendingWakeImpulseRef.current > 0 ||
+        speedNow > 0.08;
+      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
+
+      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       const dt =
-        lastTimestamp === 0
+        lastDrawTime === 0
           ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastTimestamp) / 1000));
-      lastTimestamp = now;
+          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
+      lastDrawTime = now;
       simTime += dt;
 
       evaluatePose(dt);
@@ -339,13 +370,16 @@ export function CurledBrushbuddyRig({
     };
 
     const startLoop = () => {
-      if (disposed || !assetsLoaded || isRunning || !isVisible || document.hidden) {
-        return;
-      }
+      if (isRunning || !shouldRun()) return;
       isRunning = true;
-      lastTimestamp = 0;
+      lastDrawTime = 0;
       container.dataset.rigLoop = "running";
       rafId = window.requestAnimationFrame(tick);
+    };
+
+    syncLoopRef.current = () => {
+      if (shouldRun()) startLoop();
+      else stopLoop();
     };
 
     const handleVisibilityChange = () => {
@@ -421,6 +455,7 @@ export function CurledBrushbuddyRig({
 
     return () => {
       disposed = true;
+      syncLoopRef.current = null;
       stopLoop();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("resize", handleResize);
@@ -463,7 +498,7 @@ export function CurledBrushbuddyRig({
             width: `${CANVAS_PCT}%`,
             height: `${CANVAS_PCT}%`,
           }}
-          className={`companion-shadow pointer-events-none absolute block ${
+          className={`pointer-events-none absolute block ${
             showRig ? "opacity-100" : "opacity-0"
           }`}
         />

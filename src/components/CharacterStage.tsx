@@ -184,18 +184,18 @@ export function CharacterStage({
               : undefined
           }
         >
-          {/* Base amethyst rim backlight behind silhouette (compositor-only opacity & scale, no heavy Gaussian blur filter) */}
+          {/* Base amethyst rim backlight behind silhouette (compositor-only opacity & scale, zero live drop-shadow filter on WebGL) */}
           <motion.div
             aria-hidden="true"
             className="pointer-events-none absolute -inset-x-10 -inset-y-8 -z-10 rounded-full"
             animate={{
-              opacity: engaged ? 0.92 : 0.56,
+              opacity: engaged ? 0.96 : 0.68,
               scale: engaged && !prefersReducedMotion ? 1.04 : 1,
             }}
             transition={{ duration: 0.24, ease: "easeOut" }}
             style={{
               background:
-                "radial-gradient(ellipse 56% 62% at 54% 46%, rgba(139, 92, 246, 0.28) 0%, rgba(192, 132, 252, 0.1) 42%, transparent 72%)",
+                "radial-gradient(ellipse 58% 64% at 54% 46%, rgba(139, 92, 246, 0.34) 0%, rgba(192, 132, 252, 0.14) 40%, transparent 72%)",
             }}
           />
 
@@ -243,9 +243,9 @@ export function CharacterStage({
               aria-label="Взаимодействовать с персонажем"
               className="group relative block w-full cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
             >
-              {/* Live multi-layer Canvas2D rig handles breathing & physics when active; fallback static img uses gentle CSS breath */}
+              {/* Live WebGL2 rig uses static radial backlight (0 live drop-shadow filters); static img fallback keeps character-rim-shadow */}
               <div className={entered && !rigActive ? "animate-character-breathe" : undefined}>
-                <div className="character-rim-shadow">
+                <div className={rigActive ? undefined : "character-rim-shadow"}>
                   <div
                     className={`aspect-[563/889] w-full ${
                       entered ? "character-reveal-enter" : "character-reveal-hidden"

@@ -63,6 +63,10 @@ export function App({ config = defaultProfile }: AppProps) {
   const [activeSection, setActiveSection] = useState<"profile" | "projects">("profile");
   const [playerDismissed, setPlayerDismissed] = useState<boolean>(() => readPlayerDismissed());
   const [embeddedPlayerPastTop, setEmbeddedPlayerPastTop] = useState(false);
+  const [isHeroVisible, setIsHeroVisible] = useState(true);
+  const [isDocHidden, setIsDocHidden] = useState(() =>
+    typeof document !== "undefined" ? document.hidden : false,
+  );
 
   const heroRef = useRef<HTMLElement | null>(null);
   const embeddedPlayerRef = useRef<HTMLElement | null>(null);
@@ -279,6 +283,32 @@ export function App({ config = defaultProfile }: AppProps) {
     };
   }, [releaseScrollLock]);
 
+  // Track low-frequency Hero visibility and tab visibility to pause offscreen/hidden CSS animations
+  useEffect(() => {
+    const handleVisibility = () => setIsDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    const heroEl = heroRef.current;
+    let observer: IntersectionObserver | null = null;
+    if (heroEl && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const latest = entries[entries.length - 1];
+          if (latest) {
+            setIsHeroVisible(latest.isIntersecting);
+          }
+        },
+        { threshold: 0.01 },
+      );
+      observer.observe(heroEl);
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      observer?.disconnect();
+    };
+  }, []);
+
   // Track active nav section with IntersectionObserver (respects programmatic scroll-spy lock)
   useEffect(() => {
     if (!hasProjects) {
@@ -470,12 +500,14 @@ export function App({ config = defaultProfile }: AppProps) {
         {/* Slow drifting obsidian-amethyst aurora washes (color-stops only, zero filter blur per G7) */}
         <div
           aria-hidden="true"
+          style={isDocHidden ? { animationPlayState: "paused" } : undefined}
           className={`aurora-wash-a pointer-events-none fixed inset-0 z-0 overflow-hidden ${
             entered && !prefersReducedMotion ? "aurora-drift-a" : ""
           }`}
         />
         <div
           aria-hidden="true"
+          style={isDocHidden ? { animationPlayState: "paused" } : undefined}
           className={`aurora-wash-b pointer-events-none fixed inset-0 z-0 overflow-hidden ${
             entered && !prefersReducedMotion ? "aurora-drift-b" : ""
           }`}
@@ -489,6 +521,8 @@ export function App({ config = defaultProfile }: AppProps) {
           scrollOpacity={sigilScrollOpacity}
           projectsArcOpacity={hasProjects ? projectsArcOpacity : undefined}
           entered={entered}
+          heroActive={entered && isHeroVisible && !isDocHidden}
+          projectsArcActive={entered && hasProjects && !isHeroVisible && !isDocHidden}
         />
 
         <MagicAtmosphereCanvas
@@ -742,6 +776,7 @@ export function App({ config = defaultProfile }: AppProps) {
                 projects={config.projects}
                 github={config.github}
                 backToTopLabel={config.navigation.backToTopLabel}
+                entered={entered}
                 enablePointerFx={enablePointerFx}
                 enableTouchAmbient={enableTouchAmbient}
                 scrollTiltX={enableTouchAmbient ? scrollTiltX : undefined}
@@ -768,11 +803,10 @@ export function App({ config = defaultProfile }: AppProps) {
           mobileOffset={isDockVisible ? 84 : 16}
           toastOptions={{
             style: {
-              background: "rgba(14, 9, 26, 0.94)",
+              background: "rgba(15, 10, 28, 0.96)",
               border: "1px solid rgba(192, 132, 252, 0.24)",
               color: "#F4F0FA",
-              backdropFilter: "blur(14px)",
-              boxShadow: "0 14px 36px -12px rgba(0, 0, 0, 0.8)",
+              boxShadow: "0 14px 36px -12px rgba(0, 0, 0, 0.84)",
             },
           }}
         />

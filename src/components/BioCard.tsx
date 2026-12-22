@@ -166,8 +166,12 @@ function PerchedCompanion({
         aria-label={`Погладить кисточников: ${companion.alt}`}
         title={companion.alt}
         style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
-        className="block w-full cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
+        className="relative block w-full cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
       >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-x-2 -inset-y-1 -z-10 rounded-full bg-[radial-gradient(ellipse_62%_46%_at_50%_76%,rgba(5,3,10,0.72)_0%,rgba(192,132,252,0.22)_48%,transparent_78%)]"
+        />
         <div className={entered && !rigActive ? "animate-companion-bob" : undefined}>
           {useAnimatedRig ? (
             <BrushbuddiesRig

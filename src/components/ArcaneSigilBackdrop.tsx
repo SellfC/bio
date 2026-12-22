@@ -9,6 +9,8 @@ interface ArcaneSigilBackdropProps {
   scrollOpacity: MotionValue<number>;
   projectsArcOpacity?: MotionValue<number>;
   entered: boolean;
+  heroActive?: boolean;
+  projectsArcActive?: boolean;
 }
 
 const SPRING_SIGIL = { stiffness: 90, damping: 24, mass: 0.9 };
@@ -29,8 +31,12 @@ export function ArcaneSigilBackdrop({
   scrollOpacity,
   projectsArcOpacity,
   entered,
+  heroActive,
+  projectsArcActive,
 }: ArcaneSigilBackdropProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const isHeroActive = heroActive ?? entered;
+  const isProjectsArcActive = projectsArcActive ?? entered;
 
   const rawX = useTransform(pointerX, [-1, 1], [-10, 10]);
   const rawY = useTransform(pointerY, [-1, 1], [-8, 8]);
@@ -63,7 +69,7 @@ export function ArcaneSigilBackdrop({
               viewBox="0 0 640 640"
               fill="none"
               className="sigil-spin-cw absolute inset-0 h-full w-full"
-              style={entered ? undefined : { animationPlayState: "paused" }}
+              style={isHeroActive ? undefined : { animationPlayState: "paused" }}
             >
               <circle cx="320" cy="320" r="298" stroke="rgba(192,132,252,0.14)" strokeWidth="0.95" />
               <circle
@@ -97,7 +103,7 @@ export function ArcaneSigilBackdrop({
               viewBox="0 0 640 640"
               fill="none"
               className="sigil-spin-ccw absolute inset-0 h-full w-full"
-              style={entered ? undefined : { animationPlayState: "paused" }}
+              style={isHeroActive ? undefined : { animationPlayState: "paused" }}
             >
               <circle cx="320" cy="320" r="218" stroke="rgba(139,92,246,0.155)" strokeWidth="0.9" />
               <circle
@@ -150,7 +156,7 @@ export function ArcaneSigilBackdrop({
           viewBox="0 0 420 420"
           fill="none"
           className="sigil-spin-cw absolute -right-28 bottom-[-12%] hidden h-[520px] w-[520px] opacity-85 xl:block"
-          style={entered ? undefined : { animationPlayState: "paused" }}
+          style={isHeroActive ? undefined : { animationPlayState: "paused" }}
         >
           <circle cx="210" cy="210" r="196" stroke="rgba(192,132,252,0.08)" strokeWidth="0.85" />
           <circle
@@ -181,7 +187,7 @@ export function ArcaneSigilBackdrop({
           viewBox="0 0 420 420"
           fill="none"
           className="sigil-spin-ccw absolute -right-24 -bottom-28 h-[320px] w-[320px] sm:-right-28 sm:-bottom-32 sm:h-[420px] sm:w-[420px]"
-          style={entered ? undefined : { animationPlayState: "paused" }}
+          style={isProjectsArcActive ? undefined : { animationPlayState: "paused" }}
         >
           <circle cx="210" cy="210" r="196" stroke="rgba(192,132,252,0.13)" strokeWidth="0.9" />
           <circle

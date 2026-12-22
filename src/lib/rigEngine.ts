@@ -585,3 +585,25 @@ export function loadRigImage(src: string): Promise<HTMLImageElement> {
     img.src = src;
   });
 }
+
+/**
+ * Checks whether an element starts near the viewport on mount before IntersectionObserver fires.
+ * Returns true for zero-sized rects (JSDOM) so unit tests keep deterministic behavior.
+ */
+export function isNearViewportOnMount(el: Element, marginPx = 40): boolean {
+  if (typeof window === "undefined" || typeof el.getBoundingClientRect !== "function") {
+    return true;
+  }
+  const rect = el.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) {
+    return true;
+  }
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  return (
+    rect.bottom >= -marginPx &&
+    rect.top <= vh + marginPx &&
+    rect.right >= -marginPx &&
+    rect.left <= vw + marginPx
+  );
+}

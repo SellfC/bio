@@ -49,8 +49,11 @@ interface GlyphRing {
   colorIdx: number;
 }
 
-const MAX_AMBIENT = 48;
-const MOBILE_AMBIENT = 34;
+const MAX_AMBIENT = 30;
+const MOBILE_AMBIENT = 22;
+const STAMP_SIZE = 32;
+const MIN_ACTIVE_FRAME_MS = 15.5;
+const MIN_IDLE_FRAME_MS = 32.0;
 const TRAIL_POOL_SIZE = 36;
 const BURST_POOL_SIZE = 48;
 const RING_POOL_SIZE = 10;
@@ -75,6 +78,43 @@ function pickColorIndex(palette: MagicBurstPalette | undefined, seed: number): n
   if (r === 0) return 2;
   if (r <= 2) return 1;
   return 0;
+}
+
+const STAMP_COLORS = [
+  "rgba(192,132,252,", // silver-amethyst
+  "rgba(139,92,246,",  // violet ink
+  "rgba(251,191,36,",  // warm lantern amber
+] as const;
+
+function createGlowStamps(): HTMLCanvasElement[] | null {
+  if (typeof document === "undefined") return null;
+  const stamps: HTMLCanvasElement[] = [];
+  for (let i = 0; i < STAMP_COLORS.length; i++) {
+    const c = document.createElement("canvas");
+    c.width = STAMP_SIZE;
+    c.height = STAMP_SIZE;
+    let sctx: CanvasRenderingContext2D | null = null;
+    try {
+      sctx = c.getContext("2d");
+    } catch {
+      sctx = null;
+    }
+    if (!sctx || typeof sctx.createRadialGradient !== "function") {
+      return null;
+    }
+    const half = STAMP_SIZE / 2;
+    const prefix = STAMP_COLORS[i];
+    const grad = sctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, `${prefix}1)`);
+    grad.addColorStop(0.26, `${prefix}0.92)`);
+    grad.addColorStop(0.36, `${prefix}0.34)`);
+    grad.addColorStop(0.68, `${prefix}0.1)`);
+    grad.addColorStop(1, `${prefix}0)`);
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, STAMP_SIZE, STAMP_SIZE);
+    stamps.push(c);
+  }
+  return stamps;
 }
 
 function createAmbientPool(width: number, height: number): AmbientMote[] {
@@ -193,14 +233,15 @@ export function MagicAtmosphereCanvas({
     }
 
     const drawCtx = ctx;
+    const glowStamps = createGlowStamps();
     let width = window.innerWidth || 1280;
     let height = window.innerHeight || 720;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = 1;
+    wrapper.dataset.canvasDpr = String(dpr);
 
     const resize = () => {
       width = window.innerWidth || 1280;
       height = window.innerHeight || 720;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
       const targetW = Math.max(1, Math.round(width * dpr));
       const targetH = Math.max(1, Math.round(height * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -270,8 +311,14 @@ export function MagicAtmosphereCanvas({
     };
 
     let lastExternalBurstMs = -1000;
+    let lastActivityMs = 0;
+    const markActivity = () => {
+      lastActivityMs = performance.now();
+    };
     const unsubscribeBurst = subscribeMagicBurst((event) => {
-      lastExternalBurstMs = performance.now();
+      const now = performance.now();
+      lastExternalBurstMs = now;
+      lastActivityMs = now;
       const count = event.count ?? 12;
       spawnBurst(event.x, event.y, event.palette, count);
       if (event.ring ?? count >= 6) {
@@ -347,6 +394,7 @@ export function MagicAtmosphereCanvas({
 
     const handlePointerDown = (event: PointerEvent) => {
       if (event.pointerType !== "touch" || !enteredRef.current) return;
+      markActivity();
       pointerTouchActive = true;
       syncTouchState();
       beginTouchAt(event.clientX, event.clientY);
@@ -354,6 +402,7 @@ export function MagicAtmosphereCanvas({
 
     const handlePointerMove = (event: PointerEvent) => {
       if (!enteredRef.current) return;
+      markActivity();
       if (event.pointerType === "touch") {
         if (!pointerTouchActive) {
           pointerTouchActive = true;
@@ -424,6 +473,7 @@ export function MagicAtmosphereCanvas({
 
     const handleTouchStart = (event: TouchEvent) => {
       if (!enteredRef.current || event.touches.length === 0) return;
+      markActivity();
       const touch = event.touches[0];
       nativeTouchActive = true;
       activeTouchId = touch.identifier;
@@ -435,6 +485,7 @@ export function MagicAtmosphereCanvas({
 
     const handleTouchMove = (event: TouchEvent) => {
       if (!enteredRef.current || !nativeTouchActive || pointerTouchActive) return;
+      markActivity();
       const touch = findActiveTouch(event.touches);
       if (!touch) return;
       moveTouchTo(touch.clientX, touch.clientY);
@@ -475,14 +526,46 @@ export function MagicAtmosphereCanvas({
     let disposed = false;
     let rafId = 0;
     let isRunning = false;
-    let lastTime = 0;
+    let lastDrawTime = 0;
+    let lastScrollY = typeof window.scrollY === "number" ? window.scrollY : 0;
     let simTime = 0;
     let smoothPtrX = 0;
     let smoothPtrY = 0;
-    let smoothScrollY = typeof window.scrollY === "number" ? window.scrollY : 0;
+    let smoothScrollY = lastScrollY;
     let musicBoost = 0;
+    let activeTrailCount = 0;
+    let activeBurstCount = 0;
+    let activeRingCount = 0;
 
-    const renderPool = (pool: SparkParticle[], dt: number, drag: number) => {
+    const drawGlowParticle = (
+      x: number,
+      y: number,
+      radius: number,
+      alpha: number,
+      colorIdx: number,
+      scaleMul: number,
+    ) => {
+      if (glowStamps) {
+        const size = radius * scaleMul;
+        const half = size * 0.5;
+        drawCtx.globalAlpha = alpha;
+        drawCtx.drawImage(glowStamps[colorIdx], x - half, y - half, size, size);
+        return;
+      }
+      const prefix = COLOR_PREFIXES[colorIdx];
+      drawCtx.fillStyle = `${prefix}${(alpha * 0.28).toFixed(3)})`;
+      drawCtx.beginPath();
+      drawCtx.arc(x, y, radius * 3.1, 0, Math.PI * 2);
+      drawCtx.fill();
+
+      drawCtx.fillStyle = `${prefix}${alpha.toFixed(3)})`;
+      drawCtx.beginPath();
+      drawCtx.arc(x, y, radius, 0, Math.PI * 2);
+      drawCtx.fill();
+    };
+
+    const renderPool = (pool: SparkParticle[], dt: number, drag: number): number => {
+      let alive = 0;
       for (let i = 0; i < pool.length; i++) {
         const p = pool[i];
         if (!p.active) continue;
@@ -491,6 +574,7 @@ export function MagicAtmosphereCanvas({
           p.active = false;
           continue;
         }
+        alive++;
         const damp = Math.exp(-drag * dt);
         p.vx *= damp;
         p.vy = p.vy * damp - 12 * dt;
@@ -501,21 +585,13 @@ export function MagicAtmosphereCanvas({
         const fade = (1 - progress) * (1 - progress);
         const alpha = p.alpha * fade;
         const r = p.radius * (1 - progress * 0.45);
-        const prefix = COLOR_PREFIXES[p.colorIdx];
-
-        drawCtx.fillStyle = `${prefix}${(alpha * 0.32).toFixed(3)})`;
-        drawCtx.beginPath();
-        drawCtx.arc(p.x, p.y, r * 2.6, 0, Math.PI * 2);
-        drawCtx.fill();
-
-        drawCtx.fillStyle = `${prefix}${alpha.toFixed(3)})`;
-        drawCtx.beginPath();
-        drawCtx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        drawCtx.fill();
+        drawGlowParticle(p.x, p.y, r, alpha, p.colorIdx, 6.4);
       }
+      return alive;
     };
 
-    const renderRings = (dt: number) => {
+    const renderRings = (dt: number): number => {
+      let alive = 0;
       const hasDash = typeof drawCtx.setLineDash === "function";
       for (let i = 0; i < ringPool.length; i++) {
         const ring = ringPool[i];
@@ -525,6 +601,7 @@ export function MagicAtmosphereCanvas({
           ring.active = false;
           continue;
         }
+        alive++;
         const progress = ring.life / ring.maxLife;
         const inv = 1 - progress;
         const eased = 1 - inv * inv * inv;
@@ -549,6 +626,14 @@ export function MagicAtmosphereCanvas({
           drawCtx.setLineDash(EMPTY_DASH);
         }
       }
+      return alive;
+    };
+
+    const hasPendingFx = (): boolean => {
+      for (let i = 0; i < trailPool.length; i++) if (trailPool[i].active) return true;
+      for (let i = 0; i < burstPool.length; i++) if (burstPool[i].active) return true;
+      for (let i = 0; i < ringPool.length; i++) if (ringPool[i].active) return true;
+      return false;
     };
 
     const tick = (now: number) => {
@@ -557,9 +642,34 @@ export function MagicAtmosphereCanvas({
         return;
       }
 
+      const rawScrollNow = typeof window.scrollY === "number" ? window.scrollY : 0;
+      if (Math.abs(rawScrollNow - lastScrollY) > 0.25) {
+        lastScrollY = rawScrollNow;
+        lastActivityMs = now;
+      }
+
+      const hasActiveFx =
+        activeTrailCount > 0 ||
+        activeBurstCount > 0 ||
+        activeRingCount > 0 ||
+        isTouchActive ||
+        constellationFade > 0.01 ||
+        musicBoost > 0.05 ||
+        hasPendingFx();
+      const isActive =
+        simTime < 1.2 || hasActiveFx || now - lastActivityMs < 1200;
+      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
+
+      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       const dt =
-        lastTime === 0 ? 0.016 : Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
+        lastDrawTime === 0
+          ? 0.016
+          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
+      lastDrawTime = now;
       simTime += dt;
 
       const targetPtrX = pointerXRef.current.get();
@@ -568,9 +678,8 @@ export function MagicAtmosphereCanvas({
       smoothPtrX += (targetPtrX - smoothPtrX) * ease;
       smoothPtrY += (targetPtrY - smoothPtrY) * ease;
 
-      const targetScroll = typeof window.scrollY === "number" ? window.scrollY : 0;
       const prevScroll = smoothScrollY;
-      smoothScrollY += (targetScroll - smoothScrollY) * (1 - Math.exp(-6.0 * dt));
+      smoothScrollY += (rawScrollNow - smoothScrollY) * (1 - Math.exp(-6.0 * dt));
       const scrollDelta = smoothScrollY - prevScroll;
 
       const targetBoost = musicPlayingRef.current ? 1 : 0;
@@ -578,6 +687,7 @@ export function MagicAtmosphereCanvas({
       const speedMul = 1 + musicBoost * 0.35;
       const glowMul = 1 + musicBoost * 0.32;
 
+      drawCtx.globalAlpha = 1;
       drawCtx.clearRect(0, 0, width, height);
 
       const isCompact = width < 768;
@@ -621,8 +731,7 @@ export function MagicAtmosphereCanvas({
         const drawY = m.y - smoothPtrY * parallaxFactor * 0.65;
         const twinkle = 0.72 + 0.28 * Math.sin(simTime * m.twinkleSpeed + m.phase);
         const mobileMoteBoost = isCompact ? (m.colorIdx === 2 ? 1.36 : 1.24) : 1;
-        const alpha = Math.min(0.66, m.baseAlpha * twinkle * glowMul * mobileMoteBoost);
-        const prefix = COLOR_PREFIXES[m.colorIdx];
+        const alpha = Math.min(0.68, m.baseAlpha * twinkle * glowMul * mobileMoteBoost);
 
         if (showConstellation) {
           const pdx = drawX - lastConstellationX;
@@ -652,17 +761,10 @@ export function MagicAtmosphereCanvas({
           }
         }
 
-        // Soft outer halo (composited flat circles avoid expensive shadowBlur on Canvas2D)
-        drawCtx.fillStyle = `${prefix}${(alpha * 0.26).toFixed(3)})`;
-        drawCtx.beginPath();
-        drawCtx.arc(drawX, drawY, m.radius * 3.1, 0, Math.PI * 2);
-        drawCtx.fill();
-
-        drawCtx.fillStyle = `${prefix}${alpha.toFixed(3)})`;
-        drawCtx.beginPath();
-        drawCtx.arc(drawX, drawY, m.radius, 0, Math.PI * 2);
-        drawCtx.fill();
+        drawGlowParticle(drawX, drawY, m.radius, alpha, m.colorIdx, 7.6);
       }
+
+      drawCtx.globalAlpha = 1;
 
       // Ultra-subtle zero-allocation constellation threads to nearest 2-3 motes around cursor or finger
       if (showConstellation && b1D < CONSTELLATION_RADIUS_SQ) {
@@ -704,9 +806,10 @@ export function MagicAtmosphereCanvas({
         }
       }
 
-      renderPool(trailPool, dt, 2.8);
-      renderPool(burstPool, dt, 2.4);
-      renderRings(dt);
+      activeTrailCount = renderPool(trailPool, dt, 2.8);
+      activeBurstCount = renderPool(burstPool, dt, 2.4);
+      drawCtx.globalAlpha = 1;
+      activeRingCount = renderRings(dt);
 
       rafId = window.requestAnimationFrame(tick);
     };
@@ -717,7 +820,7 @@ export function MagicAtmosphereCanvas({
         rafId = 0;
       }
       isRunning = false;
-      lastTime = 0;
+      lastDrawTime = 0;
       if (!enteredRef.current) {
         drawCtx.clearRect(0, 0, width, height);
       }
@@ -727,7 +830,7 @@ export function MagicAtmosphereCanvas({
     const startLoop = () => {
       if (disposed || isRunning || document.hidden || !enteredRef.current) return;
       isRunning = true;
-      lastTime = 0;
+      lastDrawTime = 0;
       wrapper.dataset.atmosphereState = "running";
       rafId = window.requestAnimationFrame(tick);
     };

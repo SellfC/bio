@@ -20,6 +20,7 @@ import {
 } from "../config/profile";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { emitBurstFromElement } from "../lib/magicFxBus";
+import { isNearViewportOnMount } from "../lib/rigEngine";
 import {
   sampleRoundedRectPerimeter,
   wrapAngleDelta,
@@ -34,6 +35,7 @@ interface ProjectsSectionProps {
   projects: readonly ProjectItem[];
   github?: GithubContact;
   backToTopLabel: string;
+  entered?: boolean;
   enablePointerFx: boolean;
   enableTouchAmbient?: boolean;
   scrollTiltX?: MotionValue<number>;
@@ -65,6 +67,7 @@ function CategoryIcon({ category }: { category: ProjectCategory }) {
 
 interface CompanionAccentProps {
   companion: CompanionArtConfig;
+  entered: boolean;
   enablePointerFx: boolean;
   enableAmbientParallax: boolean;
   prefersReducedMotion: boolean;
@@ -100,6 +103,7 @@ function getProjectSpanClasses(
 
 function ProjectsCompanion({
   companion,
+  entered,
   enablePointerFx,
   enableAmbientParallax,
   prefersReducedMotion,
@@ -194,7 +198,7 @@ function ProjectsCompanion({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.28)_0%,rgba(251,191,36,0.1)_44%,transparent_72%)] opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100"
+        className="pointer-events-none absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.26)_0%,rgba(251,191,36,0.08)_46%,transparent_74%)] opacity-55 transition-opacity duration-200 ease-out group-hover:opacity-100"
       />
       <div className={rigActive ? "relative w-[72px] sm:w-[88px]" : "animate-companion-snooze relative w-[72px] sm:w-[88px]"}>
         {useAnimatedRig ? (
@@ -203,6 +207,7 @@ function ProjectsCompanion({
             alt={companion.alt}
             width={companion.width}
             height={companion.height}
+            entered={entered}
             isHovered={isHovered}
             tapCount={tapCount}
             pointerX={pointerX}
@@ -233,6 +238,7 @@ interface GithubOrbitCompanionProps {
   githubUrl: string;
   githubLabel: string;
   companion: CompanionArtConfig;
+  entered: boolean;
   enablePointerFx: boolean;
   enableAmbientParallax: boolean;
   prefersReducedMotion: boolean;
@@ -241,6 +247,7 @@ interface GithubOrbitCompanionProps {
 }
 
 const ORBIT_SPEED_PX_S = 30;
+const ORBIT_MIN_FRAME_MS = 15.5;
 
 /**
  * Wraps the "Весь GitHub" CTA with an orbiting Brushbuddy smoothly traversing
@@ -250,6 +257,7 @@ function GithubOrbitCompanion({
   githubUrl,
   githubLabel,
   companion,
+  entered,
   enablePointerFx,
   enableAmbientParallax,
   prefersReducedMotion,
@@ -259,7 +267,9 @@ function GithubOrbitCompanion({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLAnchorElement | null>(null);
   const moverRef = useRef<HTMLDivElement | null>(null);
+  const enteredRef = useRef(entered);
   const isHoveredRef = useRef(false);
+  const syncLoopRef = useRef<(() => void) | null>(null);
   const hopY = useMotionValue(0);
   const hopRotate = useMotionValue(0);
   const crawlSpeedMv = useMotionValue(prefersReducedMotion ? 0 : 1);
@@ -269,7 +279,12 @@ function GithubOrbitCompanion({
   const controlsRef = useRef<AnimationPlaybackControls[]>([]);
   const useAnimatedRig = companion.image === curatedArt.brushbuddyCurled;
 
+  enteredRef.current = entered;
   isHoveredRef.current = isHovered;
+
+  useEffect(() => {
+    syncLoopRef.current?.();
+  }, [entered]);
 
   const stopActiveAnimations = useCallback(() => {
     for (const ctrl of controlsRef.current) {
@@ -371,8 +386,8 @@ function GithubOrbitCompanion({
     let disposed = false;
     let rafId = 0;
     let isRunning = false;
-    let isVisible = true;
-    let lastTs = 0;
+    let isVisible = isNearViewportOnMount(stage);
+    let lastDrawTime = 0;
     let distance = Math.max(0, rectW * 0.35);
     let speedMul = 1;
     let smoothAngleDeg = 0;
@@ -387,13 +402,30 @@ function GithubOrbitCompanion({
 
     placeAtDistance(true);
 
+    const shouldRun = () =>
+      !disposed && enteredRef.current && isVisible && !document.hidden;
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      isRunning = false;
+      lastDrawTime = 0;
+      mover.dataset.orbitLoop = "paused";
+    };
+
     const tick = (now: number) => {
-      if (disposed || !isVisible || document.hidden) {
+      if (!shouldRun()) {
         stopLoop();
         return;
       }
-      const dt = lastTs === 0 ? 0.016 : Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
+      if (lastDrawTime !== 0 && now - lastDrawTime < ORBIT_MIN_FRAME_MS) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const dt = lastDrawTime === 0 ? 0.016 : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
+      lastDrawTime = now;
 
       const targetMul = isHoveredRef.current ? 0 : 1;
       speedMul += (targetMul - speedMul) * (1 - Math.exp(-7.0 * dt));
@@ -411,22 +443,17 @@ function GithubOrbitCompanion({
       rafId = window.requestAnimationFrame(tick);
     };
 
-    const stopLoop = () => {
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      isRunning = false;
-      lastTs = 0;
-      mover.dataset.orbitLoop = "paused";
-    };
-
     const startLoop = () => {
-      if (disposed || isRunning || !isVisible || document.hidden) return;
+      if (isRunning || !shouldRun()) return;
       isRunning = true;
-      lastTs = 0;
+      lastDrawTime = 0;
       mover.dataset.orbitLoop = "running";
       rafId = window.requestAnimationFrame(tick);
+    };
+
+    syncLoopRef.current = () => {
+      if (shouldRun()) startLoop();
+      else stopLoop();
     };
 
     const handleVisibility = () => {
@@ -467,10 +494,12 @@ function GithubOrbitCompanion({
 
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("resize", scheduleMeasure);
+    mover.dataset.orbitLoop = "paused";
     startLoop();
 
     return () => {
       disposed = true;
+      syncLoopRef.current = null;
       stopLoop();
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("resize", scheduleMeasure);
@@ -536,7 +565,7 @@ function GithubOrbitCompanion({
             >
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.28)_0%,rgba(251,191,36,0.1)_44%,transparent_72%)] opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100"
+                className="pointer-events-none absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.26)_0%,rgba(251,191,36,0.08)_46%,transparent_74%)] opacity-55 transition-opacity duration-200 ease-out group-hover:opacity-100"
               />
               <div className="relative w-full">
                 {useAnimatedRig ? (
@@ -545,6 +574,7 @@ function GithubOrbitCompanion({
                     alt={companion.alt}
                     width={companion.width}
                     height={companion.height}
+                    entered={entered}
                     isHovered={isHovered}
                     tapCount={tapCount}
                     pointerX={pointerX}
@@ -840,6 +870,7 @@ export function ProjectsSection({
   projects,
   github,
   backToTopLabel,
+  entered = true,
   enablePointerFx,
   enableTouchAmbient = false,
   scrollTiltX,
@@ -908,6 +939,7 @@ export function ProjectsSection({
               githubUrl={githubUrl}
               githubLabel={section.githubProfileCta}
               companion={section.companionArt}
+              entered={entered}
               enablePointerFx={enablePointerFx}
               enableAmbientParallax={enableAmbientParallax}
               prefersReducedMotion={prefersReducedMotion}
@@ -935,6 +967,7 @@ export function ProjectsSection({
               {section.companionArt ? (
                 <ProjectsCompanion
                   companion={section.companionArt}
+                  entered={entered}
                   enablePointerFx={enablePointerFx}
                   enableAmbientParallax={enableAmbientParallax}
                   prefersReducedMotion={prefersReducedMotion}

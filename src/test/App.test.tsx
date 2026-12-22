@@ -9,6 +9,8 @@ import { MagicAtmosphereCanvas } from "../components/MagicAtmosphereCanvas";
 import { OlruggioRig } from "../components/OlruggioRig";
 import { ScrollFollowerBrushbuddy } from "../components/ScrollFollowerBrushbuddy";
 import { emitMagicBurst, subscribeMagicBurst } from "../lib/magicFxBus";
+import { ArcaneSigilBackdrop } from "../components/ArcaneSigilBackdrop";
+import { ProjectsSection } from "../components/ProjectsSection";
 import { sampleRoundedRectPerimeter, wrapAngleDelta } from "../lib/perimeterPath";
 import {
   BlinkController,
@@ -3809,6 +3811,281 @@ describe("Wave 8: mobile poster composition, touch-native living motion & ambien
       expect(createdAudios[0].src).toBe(resolvePublicAsset("audio/kino-prosnis.m4a"));
     } finally {
       vi.stubGlobal("Audio", OriginalAudio);
+    }
+  });
+});
+
+describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () => {
+  it("uses antialias:false, powerPreference:default, DPR<=1.5, and 24x36 grid (5184 indices) in OlruggioRig", async () => {
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const origDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 2 });
+
+    let capturedOptions: WebGLContextAttributes | undefined;
+    let capturedIndexCount = 0;
+    const mockGl = {
+      VERTEX_SHADER: 0x8b31,
+      FRAGMENT_SHADER: 0x8b30,
+      COMPILE_STATUS: 0x8b81,
+      LINK_STATUS: 0x8b82,
+      ARRAY_BUFFER: 0x8892,
+      ELEMENT_ARRAY_BUFFER: 0x8893,
+      STATIC_DRAW: 0x88e4,
+      FLOAT: 0x1406,
+      TEXTURE0: 0x84c0,
+      TEXTURE1: 0x84c1,
+      TEXTURE_2D: 0x0de1,
+      TEXTURE_WRAP_S: 0x2802,
+      TEXTURE_WRAP_T: 0x2803,
+      TEXTURE_MIN_FILTER: 0x2801,
+      TEXTURE_MAG_FILTER: 0x2800,
+      CLAMP_TO_EDGE: 0x812f,
+      LINEAR: 0x2601,
+      LINEAR_MIPMAP_LINEAR: 0x2703,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      UNSIGNED_SHORT: 0x1403,
+      UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
+      BLEND: 0x0be2,
+      DEPTH_TEST: 0x0b71,
+      COLOR_BUFFER_BIT: 0x4000,
+      TRIANGLES: 0x0004,
+      createShader: vi.fn(() => ({})),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      getShaderParameter: vi.fn(() => true),
+      deleteShader: vi.fn(),
+      createProgram: vi.fn(() => ({})),
+      attachShader: vi.fn(),
+      linkProgram: vi.fn(),
+      getProgramParameter: vi.fn(() => true),
+      deleteProgram: vi.fn(),
+      getAttribLocation: vi.fn(() => 0),
+      getUniformLocation: vi.fn(() => ({})),
+      createBuffer: vi.fn(() => ({})),
+      deleteBuffer: vi.fn(),
+      createTexture: vi.fn(() => ({})),
+      deleteTexture: vi.fn(),
+      bindBuffer: vi.fn(),
+      bufferData: vi.fn((target: number, data: ArrayBufferView) => {
+        if (target === 0x8893 && data instanceof Uint16Array) {
+          capturedIndexCount = data.length;
+        }
+      }),
+      useProgram: vi.fn(),
+      enableVertexAttribArray: vi.fn(),
+      vertexAttribPointer: vi.fn(),
+      activeTexture: vi.fn(),
+      bindTexture: vi.fn(),
+      pixelStorei: vi.fn(),
+      texParameteri: vi.fn(),
+      texImage2D: vi.fn(),
+      generateMipmap: vi.fn(),
+      uniform1i: vi.fn(),
+      uniform1f: vi.fn(),
+      uniform4fv: vi.fn(),
+      disable: vi.fn(),
+      viewport: vi.fn(),
+      clearColor: vi.fn(),
+      clear: vi.fn(),
+      drawElements: vi.fn(),
+    };
+
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string, options?: unknown) => {
+        if (type === "webgl2" || type === "webgl") {
+          capturedOptions = options as WebGLContextAttributes;
+          return mockGl as unknown as WebGL2RenderingContext;
+        }
+        return null;
+      });
+    const OriginalImage = globalThis.Image;
+    vi.stubGlobal("Image", makeMockRigImageClass(563, 889));
+
+    try {
+      const { container, unmount } = render(
+        <OlruggioRig
+          fallbackSrc="character-full.png"
+          alt="Оругио"
+          width={563}
+          height={889}
+          entered={true}
+          isEngaged={false}
+          nudgeCount={0}
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={true}
+          prefersReducedMotion={false}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-rig-active="true"]')).toBeInTheDocument();
+      });
+      expect(capturedOptions?.antialias).toBe(false);
+      expect(capturedOptions?.powerPreference).toBe("default");
+      expect(capturedIndexCount).toBe(24 * 36 * 6);
+      const canvas = container.querySelector("canvas")!;
+      // Layout fallback width is 563 * capped DPR 1.5 = 845 (not 563 * 2 = 1126)
+      expect(canvas.width).toBe(Math.round(563 * 1.5));
+      expect(canvas.className).not.toContain("character-rim-shadow");
+      unmount();
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
+      getContextSpy.mockRestore();
+      vi.stubGlobal("Image", OriginalImage);
+    }
+  });
+
+  it("locks MagicAtmosphereCanvas DPR to 1, renders via offscreen glow stamps, and paces calm idle at ~30fps", () => {
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const origDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 2 });
+
+    const fakeGrad = { addColorStop: vi.fn() };
+    const mockCtx = {
+      ...createMockCanvas2dContext(),
+      fillStyle: "",
+      fill: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      createRadialGradient: vi.fn(() => fakeGrad),
+      setLineDash: vi.fn(),
+    };
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
+      );
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      const { container, unmount } = render(
+        <MagicAtmosphereCanvas
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={false}
+          isMusicPlaying={false}
+          entered={true}
+        />,
+      );
+      const wrapper = container.firstElementChild as HTMLElement;
+      const canvas = container.querySelector("canvas")!;
+      expect(wrapper).toHaveAttribute("data-canvas-dpr", "1");
+      expect(canvas.width).toBe(window.innerWidth || 1280);
+      expect(mockCtx.createRadialGradient).toHaveBeenCalledTimes(3);
+
+      // Step past initial 1.2s active window so idle 30fps pacing engages
+      let t = 0;
+      act(() => {
+        rafCallbacks.shift()?.(t);
+        for (let i = 0; i < 40; i++) {
+          t += 40;
+          rafCallbacks.shift()?.(t);
+        }
+      });
+      expect(mockCtx.drawImage).toHaveBeenCalled();
+
+      // Advance only 16ms during calm idle -> frame skipped (0 extra clearRect)
+      mockCtx.clearRect.mockClear();
+      act(() => {
+        rafCallbacks.shift()?.(t + 16);
+      });
+      expect(mockCtx.clearRect).not.toHaveBeenCalled();
+
+      // Waking via emitMagicBurst immediately draws on the next 16ms tick
+      emitMagicBurst({ x: 200, y: 200, palette: "amethyst", count: 8 });
+      act(() => {
+        rafCallbacks.shift()?.(t + 32);
+      });
+      expect(mockCtx.clearRect).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
+      getContextSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it("pauses Hero SVGs in ArcaneSigilBackdrop when heroActive is false and activates mobile projects arc", () => {
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const sy = motionValue(0);
+    const op = motionValue(1);
+    const projOp = motionValue(0.8);
+
+    const { container } = render(
+      <ArcaneSigilBackdrop
+        pointerX={px}
+        pointerY={py}
+        enablePointerFx={false}
+        scrollY={sy}
+        scrollOpacity={op}
+        projectsArcOpacity={projOp}
+        entered={true}
+        heroActive={false}
+        projectsArcActive={true}
+      />,
+    );
+
+    const svgs = container.querySelectorAll("svg");
+    expect(svgs).toHaveLength(4);
+    expect((svgs[0] as SVGElement).style.animationPlayState).toBe("paused");
+    expect((svgs[1] as SVGElement).style.animationPlayState).toBe("paused");
+    expect((svgs[2] as SVGElement).style.animationPlayState).toBe("paused");
+    expect((svgs[3] as SVGElement).style.animationPlayState).toBe("");
+  });
+
+  it("keeps CurledBrushbuddyRig and GithubOrbitCompanion paused when entered=false and omits companion-shadow on live canvas", async () => {
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const mockCtx = createMockCanvas2dContext();
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
+      );
+    const OriginalImage = globalThis.Image;
+    vi.stubGlobal("Image", makeMockRigImageClass(699, 565));
+
+    try {
+      const { container, unmount } = render(
+        <ProjectsSection
+          section={profile.projectsSection}
+          projects={profile.projects}
+          github={profile.github}
+          backToTopLabel={profile.navigation.backToTopLabel}
+          entered={false}
+          enablePointerFx={false}
+          pointerX={px}
+          pointerY={py}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-rig-active="true"]')).toBeInTheDocument();
+      });
+
+      expect(container.querySelector('[data-rig-loop]')).toHaveAttribute("data-rig-loop", "paused");
+      expect(container.querySelector('[data-orbit-loop]')).toHaveAttribute(
+        "data-orbit-loop",
+        "paused",
+      );
+      expect(container.querySelector("canvas")?.className).not.toContain("companion-shadow");
+      expect(container.querySelector("img.companion-shadow")).toBeInTheDocument();
+      unmount();
+    } finally {
+      getContextSpy.mockRestore();
+      vi.stubGlobal("Image", OriginalImage);
     }
   });
 });

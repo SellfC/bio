@@ -23,6 +23,7 @@ import {
   degToRad,
   drawRigHierarchy,
   isDebugRigEnabled,
+  isNearViewportOnMount,
   loadRigImage,
   resetBoneTransform,
   type Affine2D,
@@ -47,6 +48,8 @@ const BLEED_PCT = 14;
 const CANVAS_PCT = 100 + BLEED_PCT * 2;
 const INSET_PAD = BLEED_PCT / CANVAS_PCT;
 const SEAM_SPRING = { stiffness: 62, damping: 22, mass: 1.05 };
+const MIN_ACTIVE_FRAME_MS = 15.5;
+const MIN_IDLE_FRAME_MS = 32.0;
 
 /**
  * Scroll-driven side-view Brushbuddy crawling left <-> right directly along the Hero/Projects divider seam.
@@ -240,11 +243,11 @@ export function ScrollFollowerBrushbuddy({
     let disposed = false;
     let rafId = 0;
     let isRunning = false;
-    let isVisible = true;
+    let isVisible = isNearViewportOnMount(container);
     let assetsLoaded = false;
     let simTime = 0;
     let stridePhase = 0;
-    let lastTimestamp = 0;
+    let lastDrawTime = 0;
     let lastSparkTime = 0;
     let prevX = crawlerXRef.current.get();
     let smoothSpeed = 0;
@@ -260,7 +263,7 @@ export function ScrollFollowerBrushbuddy({
 
     const resizeCanvas = () => {
       if (disposed) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const baseW = container.clientWidth || companion.width;
       const baseH = container.clientHeight || companion.height;
       const targetW = Math.max(1, Math.round(baseW * (CANVAS_PCT / 100) * dpr));
@@ -424,7 +427,7 @@ export function ScrollFollowerBrushbuddy({
         rafId = 0;
       }
       isRunning = false;
-      lastTimestamp = 0;
+      lastDrawTime = 0;
       container.dataset.rigLoop = "paused";
     };
 
@@ -433,11 +436,27 @@ export function ScrollFollowerBrushbuddy({
         stopLoop();
         return;
       }
+
+      const xMoving = Math.abs(crawlerXRef.current.get() - prevX) > 0.05;
+      const isActive =
+        simTime < 1.2 ||
+        xMoving ||
+        smoothSpeed > 1 ||
+        smoothCrawlBlend > 0.02 ||
+        pendingTapImpulseRef.current > 0 ||
+        extraOverlays[0].opacity > 0.01;
+      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
+
+      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       const dt =
-        lastTimestamp === 0
+        lastDrawTime === 0
           ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastTimestamp) / 1000));
-      lastTimestamp = now;
+          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
+      lastDrawTime = now;
       simTime += dt;
 
       evaluatePose(dt, now);
@@ -448,7 +467,7 @@ export function ScrollFollowerBrushbuddy({
     const startLoop = () => {
       if (isRunning || !shouldRun()) return;
       isRunning = true;
-      lastTimestamp = 0;
+      lastDrawTime = 0;
       container.dataset.rigLoop = "running";
       rafId = window.requestAnimationFrame(tick);
     };
@@ -657,7 +676,7 @@ export function ScrollFollowerBrushbuddy({
                   width: `${CANVAS_PCT}%`,
                   height: `${CANVAS_PCT}%`,
                 }}
-                className={`companion-shadow pointer-events-none absolute block ${
+                className={`pointer-events-none absolute block ${
                   showRig ? "opacity-100" : "opacity-0"
                 }`}
               />

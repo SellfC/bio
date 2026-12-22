@@ -14,6 +14,7 @@ import {
   createIdentityTransform,
   degToRad,
   isDebugRigEnabled,
+  isNearViewportOnMount,
   loadRigImage,
   packPixelAffineToUvRows,
   resetBoneTransform,
@@ -40,8 +41,10 @@ export interface OlruggioRigProps {
   onRigStateChange?: (active: boolean) => void;
 }
 
-const GRID_COLS = 48;
-const GRID_ROWS = 72;
+const GRID_COLS = 24;
+const GRID_ROWS = 36;
+const MIN_ACTIVE_FRAME_MS = 15.5;
+const MIN_IDLE_FRAME_MS = 32.0;
 
 const BONE_ORDER = [
   "00_legs",
@@ -456,11 +459,11 @@ export function OlruggioRig({
 
     const glOptions: WebGLContextAttributes = {
       alpha: true,
-      antialias: true,
+      antialias: false,
       depth: false,
       stencil: false,
       premultipliedAlpha: true,
-      powerPreference: "high-performance",
+      powerPreference: "default",
     };
 
     let gl: WebGLRenderingContext | WebGL2RenderingContext | null = null;
@@ -577,11 +580,14 @@ export function OlruggioRig({
     let disposed = false;
     let rafId = 0;
     let isRunning = false;
-    let isVisible = true;
+    let isVisible = isNearViewportOnMount(container);
     let assetsLoaded = false;
     let contextLost = false;
     let simTime = 0;
-    let lastTimestamp = 0;
+    let lastDrawTime = 0;
+    let lastPtrActivityMs = 0;
+    let prevTargetPtrX = 0;
+    let prevTargetPtrY = 0;
     let smoothPtrX = 0;
     let smoothPtrY = 0;
     let prevPtrX = 0;
@@ -614,7 +620,7 @@ export function OlruggioRig({
 
     const resizeCanvas = () => {
       if (disposed || contextLost) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       // Size from layout clientWidth/clientHeight so mid-entrance CSS scale never downsamples (G10)
       const layoutW = container.clientWidth || width;
       const layoutH = container.clientHeight || height;
@@ -819,7 +825,7 @@ export function OlruggioRig({
         rafId = 0;
       }
       isRunning = false;
-      lastTimestamp = 0;
+      lastDrawTime = 0;
       if (!contextLost && assetsLoaded) {
         container.dataset.rigLoop = "paused";
       }
@@ -830,11 +836,38 @@ export function OlruggioRig({
         stopLoop();
         return;
       }
+
+      const curTargetPtrX = enablePointerRef.current ? pointerXRef.current.get() : 0;
+      const curTargetPtrY = enablePointerRef.current ? pointerYRef.current.get() : 0;
+      if (
+        Math.abs(curTargetPtrX - prevTargetPtrX) > 0.002 ||
+        Math.abs(curTargetPtrY - prevTargetPtrY) > 0.002
+      ) {
+        prevTargetPtrX = curTargetPtrX;
+        prevTargetPtrY = curTargetPtrY;
+        lastPtrActivityMs = now;
+      }
+
+      const isActive =
+        simTime < 1.2 ||
+        engagedRef.current ||
+        effectiveGust > 0.02 ||
+        gustRef.current > 0.01 ||
+        pendingGustImpulseRef.current > 0 ||
+        blinkOpacity > 0.01 ||
+        now - lastPtrActivityMs < 1200;
+      const minInterval = isActive ? MIN_ACTIVE_FRAME_MS : MIN_IDLE_FRAME_MS;
+
+      if (lastDrawTime !== 0 && now - lastDrawTime < minInterval) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       const dt =
-        lastTimestamp === 0
+        lastDrawTime === 0
           ? 0.016
-          : Math.min(0.05, Math.max(0.001, (now - lastTimestamp) / 1000));
-      lastTimestamp = now;
+          : Math.min(0.05, Math.max(0.001, (now - lastDrawTime) / 1000));
+      lastDrawTime = now;
       simTime += dt;
 
       evaluatePose(dt);
@@ -855,7 +888,7 @@ export function OlruggioRig({
         return;
       }
       isRunning = true;
-      lastTimestamp = 0;
+      lastDrawTime = 0;
       container.dataset.rigLoop = "running";
       rafId = window.requestAnimationFrame(tick);
     };
