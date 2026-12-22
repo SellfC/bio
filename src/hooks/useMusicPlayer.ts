@@ -25,6 +25,7 @@ export interface MusicPlayerState {
   hasError: boolean;
   startOnEnter: () => void;
   togglePlay: () => void;
+  pause: () => void;
   prevTrack: () => void;
   nextTrack: () => void;
   seek: (seconds: number) => void;
@@ -296,6 +297,16 @@ export function useMusicPlayer(config: PlaylistConfig): MusicPlayerState {
     el.pause();
   }, [isStandby]);
 
+  const pause = useCallback(() => {
+    wantsPlaybackRef.current = false;
+    shouldAutoPlayOnLoadRef.current = false;
+    const el = audioRef.current;
+    if (el && !el.paused) {
+      el.pause();
+    }
+    setIsPlaying(false);
+  }, []);
+
   const nextTrack = useCallback(() => {
     if (!hasMultipleTracks) return;
     const el = audioRef.current;
@@ -382,6 +393,7 @@ export function useMusicPlayer(config: PlaylistConfig): MusicPlayerState {
       hasError,
       startOnEnter,
       togglePlay,
+      pause,
       prevTrack,
       nextTrack,
       seek,
@@ -402,6 +414,7 @@ export function useMusicPlayer(config: PlaylistConfig): MusicPlayerState {
       hasError,
       startOnEnter,
       togglePlay,
+      pause,
       prevTrack,
       nextTrack,
       seek,

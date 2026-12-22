@@ -253,6 +253,8 @@ export interface DrawRigOptions {
   computedCache?: Record<string, boolean>;
   /** Optional fractional padding on each canvas edge so swinging limbs never clip */
   insetPad?: number;
+  /** Horizontal flip multiplier in [-1, 1] around canvas center (default 1) */
+  facingScaleX?: number;
   extraOverlays?: Array<{
     imageId: string;
     boneId: string;
@@ -287,6 +289,7 @@ export function drawRigHierarchy({
   byIdCache,
   computedCache,
   insetPad,
+  facingScaleX,
   extraOverlays,
 }: DrawRigOptions): void {
   const w = canvasWidth;
@@ -296,6 +299,8 @@ export function drawRigHierarchy({
   const padY = h * pad;
   const innerW = Math.max(1, w - 2 * padX);
   const innerH = Math.max(1, h - 2 * padY);
+  const sxFace = facingScaleX ?? 1;
+  const halfW = w * 0.5;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
@@ -377,7 +382,14 @@ export function drawRigHierarchy({
     if (!img || !img.complete || img.naturalWidth === 0) continue;
 
     const mat = computeWorld(bone.id);
-    ctx.setTransform(mat[0], mat[1], mat[2], mat[3], mat[4] + padX, mat[5] + padY);
+    ctx.setTransform(
+      sxFace * mat[0],
+      mat[1],
+      sxFace * mat[2],
+      mat[3],
+      halfW + sxFace * (mat[4] + padX - halfW),
+      mat[5] + padY,
+    );
     ctx.globalAlpha = opacity;
 
     if (tr?.clipRect) {
@@ -401,7 +413,14 @@ export function drawRigHierarchy({
       const img = images[ov.imageId];
       if (!img || !img.complete || img.naturalWidth === 0) continue;
       const mat = computeWorld(ov.boneId);
-      ctx.setTransform(mat[0], mat[1], mat[2], mat[3], mat[4] + padX, mat[5] + padY);
+      ctx.setTransform(
+        sxFace * mat[0],
+        mat[1],
+        sxFace * mat[2],
+        mat[3],
+        halfW + sxFace * (mat[4] + padX - halfW),
+        mat[5] + padY,
+      );
       ctx.globalAlpha = ov.opacity;
       ctx.save();
       ctx.beginPath();
@@ -428,7 +447,8 @@ export function drawRigHierarchy({
       const piv = resolvePivot(bone, debug);
       const lx = piv.pivotX * innerW;
       const ly = piv.pivotY * innerH;
-      const wx = mat[0] * lx + mat[2] * ly + mat[4] + padX;
+      const wxRaw = mat[0] * lx + mat[2] * ly + mat[4] + padX;
+      const wx = halfW + sxFace * (wxRaw - halfW);
       const wy = mat[1] * lx + mat[3] * ly + mat[5] + padY;
       const isSelected = debug.selectedBoneId === bone.id;
 

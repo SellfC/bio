@@ -20,6 +20,7 @@ import {
 } from "../config/profile";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { emitBurstFromElement } from "../lib/magicFxBus";
+import { sampleRoundedRectPerimeter, type PerimeterPose } from "../lib/perimeterPath";
 import { CurledBrushbuddyRig } from "./CurledBrushbuddyRig";
 import { GitHubIcon } from "./icons/BrandIcons";
 import { SlidingTabIndicator } from "./SlidingTabIndicator";
@@ -217,6 +218,338 @@ function ProjectsCompanion({
         )}
       </div>
     </motion.button>
+  );
+}
+
+interface GithubOrbitCompanionProps {
+  githubUrl: string;
+  githubLabel: string;
+  companion: CompanionArtConfig;
+  enablePointerFx: boolean;
+  prefersReducedMotion: boolean;
+  pointerX?: MotionValue<number>;
+  pointerY?: MotionValue<number>;
+}
+
+const ORBIT_SPEED_PX_S = 30;
+
+/**
+ * Wraps the "Весь GitHub" CTA with an orbiting Brushbuddy smoothly traversing
+ * the button's rounded-rectangle perimeter via rAF-driven GPU transforms (zero React re-renders).
+ */
+function GithubOrbitCompanion({
+  githubUrl,
+  githubLabel,
+  companion,
+  enablePointerFx,
+  prefersReducedMotion,
+  pointerX,
+  pointerY,
+}: GithubOrbitCompanionProps) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLAnchorElement | null>(null);
+  const moverRef = useRef<HTMLDivElement | null>(null);
+  const isHoveredRef = useRef(false);
+  const hopY = useMotionValue(0);
+  const hopRotate = useMotionValue(0);
+  const crawlSpeedMv = useMotionValue(prefersReducedMotion ? 0 : 1);
+  const tapCountRef = useRef(0);
+  const [tapCount, setTapCount] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
+  const controlsRef = useRef<AnimationPlaybackControls[]>([]);
+  const useAnimatedRig = companion.image === curatedArt.brushbuddyCurled;
+
+  isHoveredRef.current = isHovered;
+
+  const stopActiveAnimations = useCallback(() => {
+    for (const ctrl of controlsRef.current) {
+      ctrl.stop();
+    }
+    controlsRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      stopActiveAnimations();
+      hopY.set(0);
+      hopRotate.set(0);
+      crawlSpeedMv.set(0);
+    }
+  }, [prefersReducedMotion, stopActiveAnimations, hopY, hopRotate, crawlSpeedMv]);
+
+  useEffect(() => stopActiveAnimations, [stopActiveAnimations]);
+
+  const triggerSpringHop = useCallback(() => {
+    if (prefersReducedMotion) return;
+    stopActiveAnimations();
+    tapCountRef.current += 1;
+    setTapCount((prev) => prev + 1);
+    const tiltDir = tapCountRef.current % 2 === 0 ? -1 : 1;
+
+    const curY = hopY.get();
+    if (Math.abs(curY) < 0.25) hopY.set(-0.6);
+    const yAnim = animate(hopY, 0, {
+      type: "spring",
+      stiffness: 280,
+      damping: 14,
+      mass: 0.7,
+      velocity: curY < -6 ? -115 : -195,
+    });
+
+    const curRot = hopRotate.get();
+    if (Math.abs(curRot) < 0.15) hopRotate.set(tiltDir * 0.4);
+    const rotAnim = animate(hopRotate, 0, {
+      type: "spring",
+      stiffness: 240,
+      damping: 13,
+      mass: 0.72,
+      velocity: tiltDir * 24,
+    });
+
+    controlsRef.current = [yAnim, rotAnim];
+  }, [prefersReducedMotion, stopActiveAnimations, hopY, hopRotate]);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    const btn = buttonRef.current;
+    const mover = moverRef.current;
+    if (!stage || !btn || !mover) return;
+
+    const poseScratch: PerimeterPose = { x: 0, y: 0, angleDeg: 0, perimeter: 1 };
+    let rectW = btn.offsetWidth || 142;
+    let rectH = btn.offsetHeight || 40;
+    let rectR = 12;
+    let spriteW = mover.offsetWidth || 52;
+    let spriteH = mover.offsetHeight || Math.round(spriteW * (companion.height / companion.width));
+
+    const readGeometry = () => {
+      rectW = btn.offsetWidth || 142;
+      rectH = btn.offsetHeight || 40;
+      spriteW = mover.offsetWidth || 52;
+      spriteH = mover.offsetHeight || Math.round(spriteW * (companion.height / companion.width));
+      try {
+        const parsed = parseFloat(window.getComputedStyle(btn).borderTopLeftRadius || "12");
+        rectR = Number.isFinite(parsed) ? Math.max(0, parsed) : 12;
+      } catch {
+        rectR = 12;
+      }
+    };
+
+    const applyTransform = (x: number, y: number, angleDeg: number) => {
+      const tx = x - spriteW * 0.5;
+      const ty = y - spriteH * 0.94;
+      mover.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) rotate(${angleDeg.toFixed(2)}deg)`;
+    };
+
+    readGeometry();
+
+    if (prefersReducedMotion) {
+      crawlSpeedMv.set(0);
+      applyTransform(Math.max(spriteW * 0.5, rectW - rectR - 18), 0, 0);
+      mover.dataset.orbitLoop = "fallback";
+      return;
+    }
+
+    let disposed = false;
+    let rafId = 0;
+    let isRunning = false;
+    let isVisible = true;
+    let lastTs = 0;
+    let distance = Math.max(0, rectW * 0.35);
+    let speedMul = 1;
+
+    const placeAtDistance = () => {
+      sampleRoundedRectPerimeter(distance, rectW, rectH, rectR, poseScratch);
+      applyTransform(poseScratch.x, poseScratch.y, poseScratch.angleDeg);
+    };
+
+    placeAtDistance();
+
+    const tick = (now: number) => {
+      if (disposed || !isVisible || document.hidden) {
+        stopLoop();
+        return;
+      }
+      const dt = lastTs === 0 ? 0.016 : Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const targetMul = isHoveredRef.current ? 0 : 1;
+      speedMul += (targetMul - speedMul) * (1 - Math.exp(-8.5 * dt));
+      crawlSpeedMv.set(speedMul);
+
+      const perimeter = poseScratch.perimeter > 1 ? poseScratch.perimeter : 2 * (rectW + rectH);
+      distance = (distance + ORBIT_SPEED_PX_S * speedMul * dt) % perimeter;
+      sampleRoundedRectPerimeter(distance, rectW, rectH, rectR, poseScratch);
+      applyTransform(poseScratch.x, poseScratch.y, poseScratch.angleDeg);
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      isRunning = false;
+      lastTs = 0;
+      mover.dataset.orbitLoop = "paused";
+    };
+
+    const startLoop = () => {
+      if (disposed || isRunning || !isVisible || document.hidden) return;
+      isRunning = true;
+      lastTs = 0;
+      mover.dataset.orbitLoop = "running";
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    };
+
+    let roRafId = 0;
+    const scheduleMeasure = () => {
+      if (roRafId !== 0) return;
+      roRafId = window.requestAnimationFrame(() => {
+        roRafId = 0;
+        readGeometry();
+        placeAtDistance();
+      });
+    };
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(scheduleMeasure);
+      ro.observe(btn);
+      ro.observe(mover);
+    }
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      io = new IntersectionObserver(
+        (entries) => {
+          const latest = entries[entries.length - 1];
+          isVisible = latest ? latest.isIntersecting : true;
+          if (isVisible) startLoop();
+          else stopLoop();
+        },
+        { threshold: 0.02 },
+      );
+      io.observe(stage);
+    }
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("resize", scheduleMeasure);
+    startLoop();
+
+    return () => {
+      disposed = true;
+      stopLoop();
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("resize", scheduleMeasure);
+      if (roRafId !== 0) window.cancelAnimationFrame(roRafId);
+      ro?.disconnect();
+      io?.disconnect();
+    };
+  }, [prefersReducedMotion, companion.width, companion.height, crawlSpeedMv]);
+
+  return (
+    <div className="my-9 mx-10 inline-flex shrink-0 items-center justify-center sm:my-8 sm:mx-10">
+      <div
+        ref={stageRef}
+        data-testid="github-orbit-stage"
+        className="relative inline-flex"
+      >
+        <a
+          ref={buttonRef}
+          href={githubUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="interactive-pill touch-pill-btn group relative z-10 inline-flex min-h-11 items-center gap-2 rounded-xl px-3.5 text-xs font-medium text-[#DBD2EC]"
+        >
+          <GitHubIcon className="h-4 w-4 text-[#C084FC]" />
+          <span>{githubLabel}</span>
+          <ArrowUpRight
+            className="h-3.5 w-3.5 text-[#9B8FB6] transition-[transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
+            aria-hidden="true"
+          />
+        </a>
+
+        {/* Orbiting perimeter track: clicks pass cleanly through to the GitHub link except on the creature */}
+        <div className="pointer-events-none absolute inset-0 z-20">
+          <div
+            ref={moverRef}
+            data-testid="github-orbit-mover"
+            style={{ transformOrigin: "50% 94%" }}
+            className="pointer-events-none absolute top-0 left-0 w-[50px] sm:w-[54px]"
+          >
+            <motion.button
+              type="button"
+              onClick={(event) => {
+                triggerSpringHop();
+                if (!prefersReducedMotion) {
+                  emitBurstFromElement(event.currentTarget, "lantern", 12);
+                }
+              }}
+              onPointerEnter={(event) => {
+                if (!enablePointerFx || event.pointerType === "touch") return;
+                setIsHovered(true);
+                triggerSpringHop();
+              }}
+              onPointerLeave={(event) => {
+                if (event.pointerType === "touch") return;
+                setIsHovered(false);
+              }}
+              onFocus={() => setIsHovered(true)}
+              onBlur={() => setIsHovered(false)}
+              aria-label={`Погладить кисточника: ${companion.alt}`}
+              title={companion.alt}
+              style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
+              className="pointer-events-auto group relative block w-full cursor-pointer rounded-xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.28)_0%,rgba(251,191,36,0.1)_44%,transparent_72%)] opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100"
+              />
+              <div className="relative w-full">
+                {useAnimatedRig ? (
+                  <CurledBrushbuddyRig
+                    fallbackSrc={companion.image}
+                    alt={companion.alt}
+                    width={companion.width}
+                    height={companion.height}
+                    isHovered={isHovered}
+                    tapCount={tapCount}
+                    pointerX={pointerX}
+                    pointerY={pointerY}
+                    enablePointerFx={enablePointerFx}
+                    prefersReducedMotion={prefersReducedMotion}
+                    facingScaleX={-1}
+                    crawlSpeed={crawlSpeedMv}
+                  />
+                ) : (
+                  <img
+                    src={companion.image}
+                    alt={companion.alt}
+                    width={companion.width}
+                    height={companion.height}
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
+                    style={{
+                      aspectRatio: `${companion.width} / ${companion.height}`,
+                      transform: "scaleX(-1)",
+                    }}
+                    className="companion-shadow block h-auto w-full object-contain"
+                  />
+                )}
+              </div>
+            </motion.button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -517,32 +850,46 @@ export function ProjectsSection({
           ) : null}
         </div>
 
-        <div className="flex items-center justify-between gap-4 sm:justify-end">
-          {githubUrl ? (
-            <a
-              href={githubUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="interactive-pill touch-pill-btn group inline-flex min-h-11 items-center gap-2 rounded-xl px-3.5 text-xs font-medium text-[#DBD2EC]"
-            >
-              <GitHubIcon className="h-4 w-4 text-[#C084FC]" />
-              <span>{section.githubProfileCta}</span>
-              <ArrowUpRight
-                className="h-3.5 w-3.5 text-[#9B8FB6] transition-[transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
-                aria-hidden="true"
-              />
-            </a>
-          ) : null}
-
-          {section.companionArt ? (
-            <ProjectsCompanion
+        <div className="flex items-center justify-center sm:justify-end">
+          {githubUrl && section.companionArt ? (
+            <GithubOrbitCompanion
+              githubUrl={githubUrl}
+              githubLabel={section.githubProfileCta}
               companion={section.companionArt}
               enablePointerFx={enablePointerFx}
               prefersReducedMotion={prefersReducedMotion}
               pointerX={pointerX}
               pointerY={pointerY}
             />
-          ) : null}
+          ) : (
+            <>
+              {githubUrl ? (
+                <a
+                  href={githubUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="interactive-pill touch-pill-btn group inline-flex min-h-11 items-center gap-2 rounded-xl px-3.5 text-xs font-medium text-[#DBD2EC]"
+                >
+                  <GitHubIcon className="h-4 w-4 text-[#C084FC]" />
+                  <span>{section.githubProfileCta}</span>
+                  <ArrowUpRight
+                    className="h-3.5 w-3.5 text-[#9B8FB6] transition-[transform,color] duration-150 ease-out group-hover:text-[#F4F0FA] motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5"
+                    aria-hidden="true"
+                  />
+                </a>
+              ) : null}
+
+              {section.companionArt ? (
+                <ProjectsCompanion
+                  companion={section.companionArt}
+                  enablePointerFx={enablePointerFx}
+                  prefersReducedMotion={prefersReducedMotion}
+                  pointerX={pointerX}
+                  pointerY={pointerY}
+                />
+              ) : null}
+            </>
+          )}
         </div>
       </div>
 

@@ -6,14 +6,13 @@ import {
   useScroll,
   useSpring,
   useTransform,
-  useVelocity,
   type AnimationPlaybackControls,
   type MotionValue,
 } from "framer-motion";
 import {
-  followerBrushbuddyRigLayers,
-  followerBrushbuddyRigManifest,
-} from "../assets/rigs/brushbuddy-follower";
+  crawlerBrushbuddyRigLayers,
+  crawlerBrushbuddyRigManifest,
+} from "../assets/rigs/brushbuddy-crawler";
 import type { ScrollCompanionConfig } from "../config/profile";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { emitBurstFromElement, emitMagicBurst } from "../lib/magicFxBus";
@@ -34,6 +33,7 @@ import {
 
 export interface ScrollFollowerBrushbuddyProps {
   companion: ScrollCompanionConfig;
+  seamRef: React.RefObject<HTMLElement | null>;
   entered: boolean;
   hasProjects: boolean;
   activeSection: "profile" | "projects";
@@ -46,17 +46,16 @@ export interface ScrollFollowerBrushbuddyProps {
 const BLEED_PCT = 14;
 const CANVAS_PCT = 100 + BLEED_PCT * 2;
 const INSET_PAD = BLEED_PCT / CANVAS_PCT;
-
-const FLIGHT_SPRING_Y = { stiffness: 115, damping: 21, mass: 0.75 };
-const FLIGHT_SPRING_X = { stiffness: 110, damping: 22 };
-const FLIGHT_SPRING_TILT = { stiffness: 170, damping: 22, mass: 0.55 };
+const SEAM_SPRING = { stiffness: 130, damping: 24, mass: 0.65 };
 
 /**
- * Scroll-linked flying Brushbuddy talisman traveling along the right margin on desktop (`xl+`).
- * Zero React `useState` in scroll/pointermove; pauses Canvas2D when narrow, hidden, or before entry.
+ * Scroll-driven side-view Brushbuddy crawling left <-> right directly along the Hero/Projects divider seam.
+ * Uses 1:1 horizontal-delta paw stride, smooth turnaround (`facingScaleX`), zero `useState` on scroll/pointermove,
+ * and automatic `IntersectionObserver` / `document.hidden` / `prefers-reduced-motion` pauses.
  */
 export function ScrollFollowerBrushbuddy({
   companion,
+  seamRef,
   entered,
   hasProjects,
   activeSection,
@@ -66,7 +65,8 @@ export function ScrollFollowerBrushbuddy({
   onNavigate,
 }: ScrollFollowerBrushbuddyProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const isWideDesktop = useMediaQuery("(min-width: 1280px)");
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const crawlerWrapRef = useRef<HTMLDivElement | null>(null);
   const rigContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -74,7 +74,6 @@ export function ScrollFollowerBrushbuddy({
   const debugEnabled = useMemo(() => isDebugRigEnabled(), []);
 
   const enteredRef = useRef(entered);
-  const wideRef = useRef(isWideDesktop);
   const enablePointerRef = useRef(enablePointerFx);
   const pointerXRef = useRef(pointerX);
   const pointerYRef = useRef(pointerY);
@@ -83,39 +82,63 @@ export function ScrollFollowerBrushbuddy({
   const syncLoopRef = useRef<(() => void) | null>(null);
 
   enteredRef.current = entered;
-  wideRef.current = isWideDesktop;
   enablePointerRef.current = enablePointerFx;
   pointerXRef.current = pointerX;
   pointerYRef.current = pointerY;
   reducedRef.current = prefersReducedMotion;
 
-  // Scroll-linked trajectory (strictly GPU transform, zero React state)
-  const { scrollY, scrollYProgress } = useScroll();
-  const scrollVelocity = useVelocity(scrollY);
-  const maxTravelY = useMotionValue(
-    typeof window !== "undefined" ? Math.max(120, (window.innerHeight || 800) - 210) : 520,
-  );
+  // Bind crawl progress strictly to the Hero <-> Projects divider corridor
+  const { scrollYProgress } = useScroll({
+    target: seamRef,
+    offset: ["start end", "end start"],
+  });
+  const smoothProgress = useSpring(scrollYProgress, SEAM_SPRING);
+  const maxTravelX = useMotionValue(0);
 
   useEffect(() => {
-    const updateTravel = () => {
-      maxTravelY.set(Math.max(120, (window.innerHeight || 800) - 210));
+    const track = trackRef.current;
+    const wrap = crawlerWrapRef.current;
+    if (!track || !wrap) return;
+
+    const measure = () => {
+      const trackW = track.clientWidth || 0;
+      const spriteW = wrap.offsetWidth || 88;
+      maxTravelX.set(Math.max(0, trackW - spriteW));
     };
-    updateTravel();
-    window.addEventListener("resize", updateTravel);
-    return () => window.removeEventListener("resize", updateTravel);
-  }, [maxTravelY]);
 
-  const rawFlightY = useTransform([scrollYProgress, maxTravelY], (latest: number[]) => {
+    measure();
+
+    let roRafId = 0;
+    const scheduleMeasure = () => {
+      if (roRafId !== 0) return;
+      roRafId = window.requestAnimationFrame(() => {
+        roRafId = 0;
+        measure();
+      });
+    };
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(scheduleMeasure);
+      ro.observe(track);
+      ro.observe(wrap);
+    }
+
+    window.addEventListener("resize", scheduleMeasure);
+    return () => {
+      window.removeEventListener("resize", scheduleMeasure);
+      if (roRafId !== 0) window.cancelAnimationFrame(roRafId);
+      ro?.disconnect();
+    };
+  }, [maxTravelX, hasProjects]);
+
+  const crawlerX = useTransform([smoothProgress, maxTravelX], (latest: number[]) => {
     const p = latest[0] ?? 0;
-    const maxT = latest[1] ?? 520;
-    return 96 + p * maxT;
+    const maxX = latest[1] ?? 0;
+    return Math.max(0, Math.min(maxX, p * maxX));
   });
-  const rawArcX = useTransform(scrollYProgress, [0, 0.5, 1], [0, -10, 0]);
-  const rawTilt = useTransform(scrollVelocity, [-2400, 0, 2400], [-14, 0, 14]);
-
-  const flightY = useSpring(rawFlightY, FLIGHT_SPRING_Y);
-  const flightX = useSpring(rawArcX, FLIGHT_SPRING_X);
-  const flightRotate = useSpring(rawTilt, FLIGHT_SPRING_TILT);
+  const crawlerXRef = useRef(crawlerX);
+  crawlerXRef.current = crawlerX;
 
   // Interruptible <=2-keyframe spring hop on click (G3)
   const hopY = useMotionValue(0);
@@ -141,10 +164,7 @@ export function ScrollFollowerBrushbuddy({
 
   useEffect(() => {
     syncLoopRef.current?.();
-  }, [entered, isWideDesktop]);
-
-  const scrollVelRef = useRef(scrollVelocity);
-  scrollVelRef.current = scrollVelocity;
+  }, [entered]);
 
   const showRig = !prefersReducedMotion && rigReady;
 
@@ -173,7 +193,7 @@ export function ScrollFollowerBrushbuddy({
     }
 
     const drawCtx = ctx;
-    const manifest = followerBrushbuddyRigManifest;
+    const manifest = crawlerBrushbuddyRigManifest;
     const drawBones: RigBoneDef[] = [...manifest.bones].sort((a, b) => a.zIndex - b.zIndex);
 
     const byIdCache: Record<string, RigBoneDef> = {};
@@ -197,20 +217,21 @@ export function ScrollFollowerBrushbuddy({
       pivotOverrides: {},
     };
 
-    const tailSpring = new DampedSpring(46, 6.2, degToRad(-18), degToRad(18));
+    const tailSpring = new DampedSpring(44, 6.2, degToRad(-18), degToRad(18));
+    const headSpring = new DampedSpring(48, 7.6, degToRad(-10), degToRad(10));
     const blinkCtrl = new BlinkController({
       minInterval: 3.1,
-      maxInterval: 5.6,
+      maxInterval: 5.8,
       blinkDuration: 0.14,
       doubleChance: 0.22,
-      initialDelay: 2.2,
+      initialDelay: 2.0,
     });
 
-    const eyeBox = manifest.eyeBoxes?.primary ?? { x: 0.38, y: 0.14, w: 0.22, h: 0.12 };
+    const eyeBox = manifest.eyeBoxes?.primary ?? { x: 0.72, y: 0.3, w: 0.16, h: 0.18 };
     const extraOverlays = [
       {
-        imageId: "03_eyes_blink",
-        boneId: "01_body",
+        imageId: "06_eyes_blink",
+        boneId: "03_body_front_head",
         opacity: 0,
         clipRect: eyeBox,
       },
@@ -219,13 +240,19 @@ export function ScrollFollowerBrushbuddy({
     let disposed = false;
     let rafId = 0;
     let isRunning = false;
+    let isVisible = true;
     let assetsLoaded = false;
     let simTime = 0;
+    let stridePhase = 0;
     let lastTimestamp = 0;
     let lastSparkTime = 0;
+    let prevX = crawlerXRef.current.get();
+    let smoothSpeed = 0;
+    let targetFacing: 1 | -1 = 1;
+    let currentFacing = 1;
+    let lastFacingAttr = "right";
     let smoothPtrX = 0;
     let smoothPtrY = 0;
-    let smoothVel = 0;
 
     const images: Record<string, HTMLImageElement> = {};
 
@@ -243,30 +270,52 @@ export function ScrollFollowerBrushbuddy({
     };
 
     const shouldRun = () =>
-      !disposed && assetsLoaded && enteredRef.current && wideRef.current && !document.hidden;
+      !disposed && assetsLoaded && enteredRef.current && isVisible && !document.hidden;
 
     const evaluatePose = (dt: number, nowMs: number) => {
       const targetPtrX =
         enablePointerRef.current && pointerXRef.current ? pointerXRef.current.get() : 0;
       const targetPtrY =
         enablePointerRef.current && pointerYRef.current ? pointerYRef.current.get() : 0;
-      const ease = 1 - Math.exp(-8.0 * dt);
-      smoothPtrX += (targetPtrX - smoothPtrX) * ease;
-      smoothPtrY += (targetPtrY - smoothPtrY) * ease;
+      const ptrEase = 1 - Math.exp(-7.5 * dt);
+      smoothPtrX += (targetPtrX - smoothPtrX) * ptrEase;
+      smoothPtrY += (targetPtrY - smoothPtrY) * ptrEase;
 
-      const rawVel = scrollVelRef.current.get();
-      smoothVel += (rawVel - smoothVel) * (1 - Math.exp(-10.0 * dt));
-      const clampedVel = Math.max(-2400, Math.min(2400, smoothVel));
-      const velNorm = clampedVel / 2400; // +1 fast down, -1 fast up
-      const speedMag = Math.abs(velNorm);
+      const curX = crawlerXRef.current.get();
+      const dx = curX - prevX;
+      prevX = curX;
+      const rawSpeed = Math.abs(dx) / Math.max(dt, 0.008);
+      smoothSpeed += (rawSpeed - smoothSpeed) * (1 - Math.exp(-10.0 * dt));
+      const crawlBlend = Math.min(1, smoothSpeed / 36);
 
-      // Throttled magic spark trail during fast scroll
+      // Update facing direction strictly via ref & DOM dataset (zero React re-renders)
+      if (dx > 0.15) {
+        targetFacing = 1;
+      } else if (dx < -0.15) {
+        targetFacing = -1;
+      }
+      const nextFacingAttr = targetFacing > 0 ? "right" : "left";
+      if (nextFacingAttr !== lastFacingAttr) {
+        lastFacingAttr = nextFacingAttr;
+        const wrap = crawlerWrapRef.current;
+        if (wrap) wrap.dataset.facing = nextFacingAttr;
+      }
+      currentFacing += (targetFacing - currentFacing) * (1 - Math.exp(-18.0 * dt));
+      if (Math.abs(currentFacing) < 0.04) {
+        currentFacing = targetFacing > 0 ? 0.04 : -0.04;
+      }
+
+      // 1:1 distance-synced paw stride phase
+      stridePhase += Math.abs(dx) * 0.14;
+      const stride = Math.sin(stridePhase);
+      const strideCos = Math.cos(stridePhase);
+
+      // Throttled dust sparks along the seam line behind the tail while scurrying
       if (
-        Math.abs(rawVel) > 380 &&
+        smoothSpeed > 45 &&
         enteredRef.current &&
-        wideRef.current &&
         !reducedRef.current &&
-        nowMs - lastSparkTime >= 210
+        nowMs - lastSparkTime >= 220
       ) {
         const btn = buttonRef.current;
         if (btn) {
@@ -274,9 +323,9 @@ export function ScrollFollowerBrushbuddy({
           const rect = btn.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
             emitMagicBurst({
-              x: rect.left + rect.width * 0.5,
-              y: rect.top + rect.height * 0.52,
-              palette: rawVel > 0 ? "amethyst" : "lantern",
+              x: rect.left + rect.width * (targetFacing > 0 ? 0.14 : 0.86),
+              y: rect.bottom - 6,
+              palette: targetFacing > 0 ? "amethyst" : "lantern",
               count: 2,
             });
           }
@@ -286,27 +335,47 @@ export function ScrollFollowerBrushbuddy({
       const tapBurst = pendingTapImpulseRef.current;
       if (tapBurst > 0) {
         pendingTapImpulseRef.current = 0;
-        tailSpring.impulse(Math.min(1.4, tapBurst) * 4.8);
+        tailSpring.impulse(Math.min(1.4, tapBurst) * 4.5);
+        headSpring.impulse(-Math.min(1.4, tapBurst) * 1.5);
         blinkCtrl.triggerBlink();
       }
 
-      // Cozy floating hover bob + speed-responsive squash & stretch
-      const bob = Math.sin(simTime * 2.2);
-      const bodyTr = transforms["01_body"];
-      resetBoneTransform(bodyTr);
-      bodyTr.ty = -0.022 * bob;
-      bodyTr.scaleY = 1 + 0.02 * bob + 0.055 * speedMag;
-      bodyTr.scaleX = 1 - 0.015 * bob - 0.036 * speedMag;
-      bodyTr.rotRad = smoothPtrX * 0.05 + velNorm * 0.075;
+      // Cozy idle breathing + inchworm spine arch during crawl
+      const breath = Math.sin(simTime * 2.1);
+      const backTr = transforms["02_body_back"];
+      resetBoneTransform(backTr);
+      backTr.scaleY = 1 + 0.022 * breath - 0.036 * stride * crawlBlend;
+      backTr.scaleX = 1 - 0.014 * breath + 0.045 * stride * crawlBlend;
+      backTr.ty = -0.016 * Math.abs(strideCos) * crawlBlend;
+      backTr.rotRad = 0.025 * stride * crawlBlend;
 
-      // Tail trails behind scroll velocity + lively idle wag
+      // Front torso & head counter-arch with subtle cursor curiosity when resting
+      const frontTr = transforms["03_body_front_head"];
+      resetBoneTransform(frontTr);
+      const headTarget =
+        -0.03 * stride * crawlBlend +
+        (1 - crawlBlend) * (breath * 0.02 - smoothPtrY * 0.03 * targetFacing);
+      frontTr.rotRad = headSpring.step(dt, headTarget, 0);
+      frontTr.ty = -0.012 * Math.max(0, strideCos) * crawlBlend;
+
+      // Counter-phase paw stride (paws_a vs paws_b)
+      const pawsA = transforms["04_paws_a"];
+      resetBoneTransform(pawsA);
+      pawsA.rotRad = degToRad(18) * stride * crawlBlend;
+      pawsA.ty = -0.016 * Math.max(0, strideCos) * crawlBlend;
+
+      const pawsB = transforms["05_paws_b"];
+      resetBoneTransform(pawsB);
+      pawsB.rotRad = degToRad(-18) * stride * crawlBlend;
+      pawsB.ty = -0.016 * Math.max(0, -strideCos) * crawlBlend;
+
+      // Energetic trailing tail wave while crawling; lazy sway at rest
       const tailTarget =
-        Math.sin(simTime * (2.6 + speedMag * 3.8)) * (0.068 + speedMag * 0.065) -
-        velNorm * 0.24 -
-        smoothPtrX * 0.04;
-      const tailTr = transforms["02_tail"];
+        Math.sin(simTime * (2.2 + crawlBlend * 3.8)) * (0.065 + crawlBlend * 0.08) +
+        stride * 0.075 * crawlBlend;
+      const tailTr = transforms["01_tail"];
       resetBoneTransform(tailTr);
-      tailTr.rotRad = tailSpring.step(dt, tailTarget, -velNorm * 0.55);
+      tailTr.rotRad = tailSpring.step(dt, tailTarget, 0);
 
       extraOverlays[0].opacity = blinkCtrl.step(dt);
     };
@@ -327,6 +396,7 @@ export function ScrollFollowerBrushbuddy({
         byIdCache,
         computedCache,
         insetPad: INSET_PAD,
+        facingScaleX: currentFacing,
         extraOverlays,
       });
     };
@@ -381,8 +451,19 @@ export function ScrollFollowerBrushbuddy({
       if (assetsLoaded && !isRunning) drawFrame();
     };
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("resize", handleResize);
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      io = new IntersectionObserver(
+        (entries) => {
+          const latest = entries[entries.length - 1];
+          isVisible = latest ? latest.isIntersecting : true;
+          if (isVisible) startLoop();
+          else stopLoop();
+        },
+        { threshold: 0.02 },
+      );
+      io.observe(container);
+    }
 
     let roRafId = 0;
     const scheduleResize = () => {
@@ -399,9 +480,12 @@ export function ScrollFollowerBrushbuddy({
       ro.observe(container);
     }
 
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("resize", handleResize);
+
     const loadAllLayers = async () => {
       try {
-        const entries = Object.entries(followerBrushbuddyRigLayers);
+        const entries = Object.entries(crawlerBrushbuddyRigLayers);
         const loaded = await Promise.all(
           entries.map(async ([id, src]) => [id, await loadRigImage(src)] as const),
         );
@@ -433,6 +517,7 @@ export function ScrollFollowerBrushbuddy({
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("resize", handleResize);
       if (roRafId !== 0) window.cancelAnimationFrame(roRafId);
+      io?.disconnect();
       ro?.disconnect();
     };
   }, [hasProjects, companion.width, companion.height, prefersReducedMotion, debugEnabled]);
@@ -478,81 +563,72 @@ export function ScrollFollowerBrushbuddy({
   };
 
   return (
-    <motion.div
+    <div
+      ref={trackRef}
       data-testid="scroll-follower-brushbuddy"
       data-visible={entered ? "true" : "false"}
-      initial={false}
-      animate={
-        !entered
-          ? { opacity: 0, scale: prefersReducedMotion ? 1 : 0.85 }
-          : { opacity: 1, scale: 1 }
-      }
-      transition={
-        prefersReducedMotion
-          ? { duration: 0.18, ease: "easeOut" }
-          : { type: "spring", stiffness: 220, damping: 22, mass: 0.7 }
-      }
-      style={
-        prefersReducedMotion
-          ? { y: 112 }
-          : {
-              x: flightX,
-              y: flightY,
-              rotate: flightRotate,
-            }
-      }
-      className="pointer-events-none fixed top-0 right-3 z-30 hidden select-none xl:block 2xl:right-7"
+      className="pointer-events-none relative h-[54px] w-full select-none sm:h-[64px] lg:h-[72px]"
     >
-      <motion.button
-        ref={buttonRef}
-        type="button"
-        onClick={handleClick}
-        disabled={!entered}
-        tabIndex={entered ? 0 : -1}
-        aria-label={ariaLabel}
-        title={titleText}
-        style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
-        className="pointer-events-auto group relative block w-[74px] cursor-pointer rounded-2xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 disabled:pointer-events-none 2xl:w-[86px]"
+      <motion.div
+        ref={crawlerWrapRef}
+        data-facing="right"
+        initial={false}
+        animate={entered ? { opacity: 1 } : { opacity: 0 }}
+        transition={{ duration: 0.24, ease: "easeOut" }}
+        style={prefersReducedMotion ? { x: 0 } : { x: crawlerX }}
+        className="pointer-events-none absolute bottom-0 left-0 w-[72px] sm:w-[88px] lg:w-[100px]"
       >
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.26)_0%,rgba(251,191,36,0.1)_46%,transparent_72%)] opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100"
-        />
-        <div
-          ref={rigContainerRef}
-          data-rig-active={showRig ? "true" : "false"}
-          className="relative w-full"
+        <motion.button
+          ref={buttonRef}
+          type="button"
+          onClick={handleClick}
+          disabled={!entered}
+          tabIndex={entered ? 0 : -1}
+          aria-label={ariaLabel}
+          title={titleText}
+          style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
+          className="pointer-events-auto group relative block w-full cursor-pointer rounded-xl bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 disabled:pointer-events-none"
         >
-          <img
-            src={companion.image}
-            alt={companion.alt}
-            width={companion.width}
-            height={companion.height}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            style={{ aspectRatio: `${companion.width} / ${companion.height}` }}
-            className={`companion-shadow block h-auto w-full object-contain ${
-              showRig ? "opacity-0" : "opacity-100"
-            }`}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.26)_0%,rgba(251,191,36,0.1)_46%,transparent_72%)] opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100"
           />
-
-          {!prefersReducedMotion ? (
-            <canvas
-              ref={canvasRef}
-              aria-hidden="true"
-              style={{
-                inset: `-${BLEED_PCT}%`,
-                width: `${CANVAS_PCT}%`,
-                height: `${CANVAS_PCT}%`,
-              }}
-              className={`companion-shadow pointer-events-none absolute block ${
-                showRig ? "opacity-100" : "opacity-0"
+          <div
+            ref={rigContainerRef}
+            data-rig-active={showRig ? "true" : "false"}
+            className="relative w-full"
+          >
+            <img
+              src={companion.image}
+              alt={companion.alt}
+              width={companion.width}
+              height={companion.height}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              style={{ aspectRatio: `${companion.width} / ${companion.height}` }}
+              className={`companion-shadow block h-auto w-full object-contain ${
+                showRig ? "opacity-0" : "opacity-100"
               }`}
             />
-          ) : null}
-        </div>
-      </motion.button>
-    </motion.div>
+
+            {!prefersReducedMotion ? (
+              <canvas
+                ref={canvasRef}
+                aria-hidden="true"
+                style={{
+                  inset: `-${BLEED_PCT}%`,
+                  width: `${CANVAS_PCT}%`,
+                  height: `${CANVAS_PCT}%`,
+                }}
+                className={`companion-shadow pointer-events-none absolute block ${
+                  showRig ? "opacity-100" : "opacity-0"
+                }`}
+              />
+            ) : null}
+          </div>
+        </motion.button>
+      </motion.div>
+    </div>
   );
 }

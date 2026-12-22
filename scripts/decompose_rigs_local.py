@@ -119,7 +119,11 @@ def apply_solid_backing(
         _ = dist_from_keep
 
     keep_a = np.where(keep_mask, master_rgba[..., 3].astype(np.float32) / 255.0, 0.0)
-    ext_a = feather_mask(ext_only, sigma=edge_feather)
+    # Feather the UNION so the internal seam between keep_mask and ext_only stays solid 1.0
+    # (blurring ext_only alone creates a ~178/255 translucent 1px crack across the joint),
+    # and clamp to normalized master alpha so feathering never bleeds past the outer silhouette.
+    master_a = master_rgba[..., 3].astype(np.float32) / 255.0
+    ext_a = feather_mask(keep_mask | extend_mask, sigma=edge_feather) * master_a
     total_a = np.clip(np.maximum(keep_a, ext_a), 0.0, 1.0)
     # Preserve exact crisp original antialiased border away from extended zones
     near_ext = dilate_mask(ext_only, 4)
@@ -975,11 +979,176 @@ def decompose_follower() -> None:
     print("[decompose:follower] built 3 pixel-locked anime layers (body, tail, blink eyes)")
 
 
+# ---------------------------------------------------------------------------
+# Side-view crawling Brushbuddy local decomposition (6 pixel-locked layers)
+# ---------------------------------------------------------------------------
+def decompose_crawler() -> None:
+    work_dir = RIG_WORK / "brushbuddy-crawler"
+    raw_dir = work_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+
+    master = load_rgba(work_dir / "master.png")  # 720x439 RGBA (native, facing RIGHT)
+    master_opaque = load_rgb(work_dir / "master_opaque.png")  # 720x439 RGB on #FFFFFF
+    h, w = master.shape[:2]
+    fg = master[..., 3] > 20
+    eroded_fg = erode_mask(fg, 4)
+
+    # 1. Trailing left fluffy calligraphy-brush tail (meets rump near x=228..248, y=268..336)
+    tail_poly = [
+        [0, 0], [262, 0], [250, 230], [238, 276],
+        [226, 336], [190, 348], [0, 348],
+    ]
+    tail_keep = poly_mask(h, w, tail_poly) & fg
+    tail_root = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(tail_root.view(np.uint8), (244, 298), (38, 44), -10, 0, 360, 1, -1)
+    tail_rgba = apply_solid_backing(
+        master,
+        keep_mask=tail_keep,
+        extend_mask=tail_root & eroded_fg,
+        backing_rgb=(255, 255, 255),
+        grain_seed=1001,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(tail_rgba, raw_dir / "01_tail.png")
+
+    # 2. Separated leg pairs tucked BEHIND the belly/chest (`z=14` and `z=16` < torso `z=20/30`)
+    # so 100% of original belly/chest cross-hatching stays crisp and unclipped!
+    # Broad rounded hip/shoulder saddles extend upward inside `eroded_fg` to cover ±14° stress
+    # rotations without adding stray horns near the tail indentation.
+    xx_grid = np.arange(w)[None, :]
+    yy_grid = np.arange(h)[:, None]
+
+    paws_a_poly = [
+        [204, 348], [398, 346], [398, 439], [204, 439],
+    ]
+    paws_a_keep = poly_mask(h, w, paws_a_poly) & fg & (~tail_keep)
+    paws_a_cap = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(paws_a_cap.view(np.uint8), (318, 322), (76, 48), 0, 0, 360, 1, -1)
+    cv2.ellipse(paws_a_cap.view(np.uint8), (246, 344), (16, 16), 0, 0, 360, 1, -1)
+    paws_a_ext = paws_a_cap & eroded_fg & (xx_grid >= 236) & (yy_grid >= 280) & (~tail_keep)
+    paws_a_rgba = apply_solid_backing(
+        master,
+        keep_mask=paws_a_keep,
+        extend_mask=paws_a_ext,
+        backing_rgb=(255, 255, 255),
+        grain_seed=1004,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(paws_a_rgba, raw_dir / "04_paws_a.png")
+
+    paws_b_poly = [
+        [462, 346], [622, 346], [622, 439], [462, 439],
+    ]
+    paws_b_keep = poly_mask(h, w, paws_b_poly) & fg
+    paws_b_cap = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(paws_b_cap.view(np.uint8), (526, 316), (86, 52), 0, 0, 360, 1, -1)
+    paws_b_ext = paws_b_cap & eroded_fg & (xx_grid >= 438) & (yy_grid >= 272)
+    paws_b_rgba = apply_solid_backing(
+        master,
+        keep_mask=paws_b_keep,
+        extend_mask=paws_b_ext,
+        backing_rgb=(255, 255, 255),
+        grain_seed=1005,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(paws_b_rgba, raw_dir / "05_paws_b.png")
+
+    # 3. Torso owns FULL authentic belly & chest cross-hatching down to y=350 (zero leg-cap overwrites!)
+    # Smooth curved mid-spine split avoids razor-straight vertical cut seams.
+    torso_mask = (
+        fg
+        & (~tail_keep)
+        & (~(paws_a_keep & (np.arange(h)[:, None] >= 350)))
+        & (~(paws_b_keep & (np.arange(h)[:, None] >= 350)))
+    )
+    spine_curve_back = [
+        [190, 160], [416, 160], [422, 235], [412, 290], [404, 354], [190, 354],
+    ]
+    spine_curve_front = [
+        [412, 120], [720, 120], [720, 354], [400, 354], [408, 290], [418, 235],
+    ]
+
+    body_back_keep = torso_mask & poly_mask(h, w, spine_curve_back)
+    body_front_keep = torso_mask & poly_mask(h, w, spine_curve_front)
+
+    # Full-height rounded overlap backing on `02_body_back` (`z=20`, behind `03_body_front_head` `z=30`)
+    # plus generous rump & hip overlap clipped strictly to `eroded_fg` (zero halos, zero magenta tears!)
+    spine_back_ext = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(spine_back_ext.view(np.uint8), (432, 286), (56, 82), 0, 0, 360, 1, -1)
+    belly_bridge_ext = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(belly_bridge_ext.view(np.uint8), (355, 318), (125, 44), 0, 0, 360, 1, -1)
+    rump_back_ext = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(rump_back_ext.view(np.uint8), (236, 300), (42, 48), -10, 0, 360, 1, -1)
+    body_back_rgba = apply_solid_backing(
+        master,
+        keep_mask=body_back_keep,
+        extend_mask=(spine_back_ext | belly_bridge_ext | rump_back_ext) & eroded_fg,
+        backing_rgb=(255, 255, 255),
+        grain_seed=1002,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(body_back_rgba, raw_dir / "02_body_back.png")
+
+    front_hip_ext = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(front_hip_ext.view(np.uint8), (528, 326), (82, 34), 0, 0, 360, 1, -1)
+    body_front_rgba = apply_solid_backing(
+        master,
+        keep_mask=body_front_keep,
+        extend_mask=front_hip_ext & eroded_fg,
+        backing_rgb=(255, 255, 255),
+        grain_seed=1003,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(body_front_rgba, raw_dir / "03_body_front_head.png")
+
+    # 4. Closed-eye blink patch on `03_body_front_head` (pure white erase >= outer eye r + crisp ink arcs)
+    blink_rgb = master_opaque.copy().astype(np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ink_arr = np.array([10.0, 8.0, 10.0], dtype=np.float32)[None, None, :]
+
+    for cx, cy, rx, ry, span, thickness in (
+        (619.2, 248.8, 14.5, 14.5, 10.5, 1.8),  # near eye (611..628, 240..257)
+        (669.2, 242.5, 9.2, 12.2, 6.8, 1.5),    # far eye near right cheek contour (665..674, 235..250)
+    ):
+        dist_e = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
+        erase_a = np.clip((1.0 - dist_e) / 0.22, 0.0, 1.0)
+        erase_a = erase_a * erase_a * (3.0 - 2.0 * erase_a)
+        blink_rgb = blink_rgb * (1.0 - erase_a[..., None]) + 255.0 * erase_a[..., None]
+
+        dx = xx - cx
+        t = np.clip(dx / span, -1.2, 1.2)
+        in_span = np.abs(dx) <= (span * 1.05)
+        y_arc = cy + 3.2 * (1.0 - t * t) - 0.8
+        d_arc = np.abs(yy - y_arc)
+        taper = np.clip(1.0 - np.abs(t) ** 2.4, 0.0, 1.0)
+        half_w = thickness * (0.45 + 0.65 * taper)
+        arc_a = np.clip((half_w + 0.75 - d_arc) / 1.05, 0.0, 1.0) * in_span.astype(np.float32)
+        blink_rgb = blink_rgb * (1.0 - arc_a[..., None]) + ink_arr * arc_a[..., None]
+
+    save_rgb(np.clip(np.round(blink_rgb), 0, 255).astype(np.uint8), raw_dir / "06_eyes_blink_opaque.png")
+
+    pivots = {
+        "01_tail": [round(236 / w, 4), round(294 / h, 4)],
+        "02_body_back": [round(320 / w, 4), round(318 / h, 4)],
+        "03_body_front_head": [round(410 / w, 4), round(286 / h, 4)],
+        "04_paws_a": [round(288 / w, 4), round(344 / h, 4)],
+        "05_paws_b": [round(526 / w, 4), round(344 / h, 4)],
+        "06_eyes_blink": [round(644 / w, 4), round(246 / h, 4)],
+    }
+    (work_dir / "local_pivots.json").write_text(json.dumps(pivots, indent=2), encoding="utf-8")
+    print("[decompose:crawler] built 6 pixel-locked monochrome side-view layers")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--target",
-        choices=["olruggio", "brushbuddies", "curled", "follower", "all"],
+        choices=["olruggio", "brushbuddies", "curled", "follower", "crawler", "all"],
         default="all",
     )
     args = parser.parse_args()
@@ -991,6 +1160,8 @@ def main() -> None:
         decompose_curled()
     if args.target in ("follower", "all"):
         decompose_follower()
+    if args.target in ("crawler", "all"):
+        decompose_crawler()
 
 
 if __name__ == "__main__":

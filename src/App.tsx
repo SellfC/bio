@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AnimatePresence,
   MotionConfig,
   motion,
   useMotionValue,
@@ -7,12 +8,13 @@ import {
   useSpring,
   useTransform,
 } from "framer-motion";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, Music } from "lucide-react";
 import { Toaster } from "sonner";
 import { ArcaneSigilBackdrop } from "./components/ArcaneSigilBackdrop";
 import { BioCard } from "./components/BioCard";
 import { CharacterStage } from "./components/CharacterStage";
 import { EnterCurtain } from "./components/EnterCurtain";
+import { FloatingMusicDock } from "./components/FloatingMusicDock";
 import { MagicAtmosphereCanvas } from "./components/MagicAtmosphereCanvas";
 import { ProjectsSection } from "./components/ProjectsSection";
 import { ScrollFollowerBrushbuddy } from "./components/ScrollFollowerBrushbuddy";
@@ -29,14 +31,41 @@ interface AppProps {
 
 const SCROLL_SPRING = { stiffness: 240, damping: 32, mass: 0.25 };
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const PLAYER_DISMISSED_STORAGE_KEY = "mybio.playerDismissed";
+
+function readPlayerDismissed(): boolean {
+  try {
+    return typeof window !== "undefined" &&
+      window.sessionStorage.getItem(PLAYER_DISMISSED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writePlayerDismissed(dismissed: boolean): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (dismissed) {
+      window.sessionStorage.setItem(PLAYER_DISMISSED_STORAGE_KEY, "1");
+    } else {
+      window.sessionStorage.removeItem(PLAYER_DISMISSED_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage failures in restricted/private browsing contexts
+  }
+}
 
 export function App({ config = defaultProfile }: AppProps) {
   const [entered, setEntered] = useState(false);
   const [nudgeCount, setNudgeCount] = useState(0);
   const [isEngaged, setIsEngaged] = useState(false);
   const [activeSection, setActiveSection] = useState<"profile" | "projects">("profile");
+  const [playerDismissed, setPlayerDismissed] = useState<boolean>(() => readPlayerDismissed());
+  const [embeddedPlayerPastTop, setEmbeddedPlayerPastTop] = useState(false);
 
   const heroRef = useRef<HTMLElement | null>(null);
+  const embeddedPlayerRef = useRef<HTMLElement | null>(null);
+  const seamZoneRef = useRef<HTMLDivElement | null>(null);
   const projectsSentinelRef = useRef<HTMLDivElement | null>(null);
   const navListRef = useRef<HTMLDivElement | null>(null);
   const programmaticTargetRef = useRef<"profile" | "projects" | null>(null);
@@ -49,7 +78,7 @@ export function App({ config = defaultProfile }: AppProps) {
   const hasProjects = config.projects.length > 0;
 
   const music = useMusicPlayer(config.playlist);
-  const { startOnEnter } = music;
+  const { startOnEnter, pause: pauseMusic } = music;
 
   // Normalized [-1, 1] viewport pointer coordinates updated without React state
   const pointerX = useMotionValue(0);
@@ -77,17 +106,33 @@ export function App({ config = defaultProfile }: AppProps) {
     document.title = config.pageTitle;
   }, [config.pageTitle]);
 
-  // Lock page scroll while EnterCurtain is active so visitors cannot scroll to #projects behind the curtain
+  // Lock page scroll behind EnterCurtain via height-clamped outer wrapper, html/body overflow lock,
+  // and temporary non-passive wheel/touchmove guards removed immediately upon entering.
   useEffect(() => {
     if (entered) return;
     const html = document.documentElement;
-    const prevOverflow = html.style.overflow;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
     html.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    html.scrollTop = 0;
+    body.scrollTop = 0;
     if (typeof window.scrollTo === "function" && window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
+    const blockScroll = (event: WheelEvent | TouchEvent) => {
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("wheel", blockScroll, { passive: false });
+    window.addEventListener("touchmove", blockScroll, { passive: false });
     return () => {
-      html.style.overflow = prevOverflow;
+      window.removeEventListener("wheel", blockScroll);
+      window.removeEventListener("touchmove", blockScroll);
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
     };
   }, [entered]);
 
@@ -197,6 +242,40 @@ export function App({ config = defaultProfile }: AppProps) {
     return () => observer.disconnect();
   }, [hasProjects, releaseScrollLock]);
 
+  // Show FloatingMusicDock only after the embedded BioCard player scrolls past the top edge (zero scroll setState)
+  useEffect(() => {
+    const target = embeddedPlayerRef.current;
+    if (!target || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const latest = entries[entries.length - 1];
+        if (!latest) return;
+        const rect = latest.boundingClientRect;
+        const isZeroRect = !rect || (rect.top === 0 && rect.bottom === 0 && rect.height === 0);
+        const pastTop = !latest.isIntersecting && (isZeroRect || rect.bottom <= 16);
+        setEmbeddedPlayerPastTop(pastTop);
+      },
+      { threshold: 0.01 },
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+
+  const handleDismissPlayer = useCallback(() => {
+    pauseMusic();
+    setPlayerDismissed(true);
+    writePlayerDismissed(true);
+  }, [pauseMusic]);
+
+  const handleRestorePlayer = useCallback(() => {
+    setPlayerDismissed(false);
+    writePlayerDismissed(false);
+  }, []);
+
   const navigateToSection = useCallback(
     (target: "profile" | "projects", event?: React.MouseEvent<HTMLElement>) => {
       event?.preventDefault();
@@ -225,8 +304,15 @@ export function App({ config = defaultProfile }: AppProps) {
   );
 
   const handleEnter = useCallback(() => {
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    if (typeof window.scrollTo === "function" && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
     setEntered(true);
-    startOnEnter();
+    if (!playerDismissed) {
+      startOnEnter();
+    }
     if (!prefersReducedMotion) {
       emitMagicBurst({
         x: (window.innerWidth || 1280) * 0.5,
@@ -235,7 +321,7 @@ export function App({ config = defaultProfile }: AppProps) {
         count: 22,
       });
     }
-  }, [prefersReducedMotion, startOnEnter]);
+  }, [playerDismissed, prefersReducedMotion, startOnEnter]);
 
   const handleCharacterInteract = useCallback(() => {
     setNudgeCount((prev) => prev + 1);
@@ -243,7 +329,11 @@ export function App({ config = defaultProfile }: AppProps) {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative flex min-h-[100dvh] w-full flex-col overflow-x-clip bg-[#05030A]">
+      <div
+        className={`relative flex w-full flex-col bg-[#05030A] ${
+          entered ? "min-h-[100dvh] overflow-x-clip" : "h-[100dvh] overflow-hidden"
+        }`}
+      >
         {/* Atmospheric obsidian-amethyst background layers (scroll-linked depth on Hero -> Portfolio) */}
         <motion.div
           aria-hidden="true"
@@ -340,48 +430,87 @@ export function App({ config = defaultProfile }: AppProps) {
                 top: "max(0.875rem, env(safe-area-inset-top, 0px))",
               }}
             >
-              <div
-                ref={navListRef}
-                data-indicator-ready="false"
-                className="relative flex items-center gap-1"
-              >
-                <SlidingTabIndicator
-                  containerRef={navListRef}
-                  activeKey={activeSection}
-                  prefersReducedMotion={prefersReducedMotion}
-                  className="rounded-xl border border-[#C084FC]/30 bg-[#8B5CF6]/22"
-                />
-                {(
-                  [
-                    {
-                      id: "profile" as const,
-                      href: "#profile",
-                      label: config.navigation.profileLabel,
-                    },
-                    {
-                      id: "projects" as const,
-                      href: "#projects",
-                      label: config.navigation.projectsLabel,
-                    },
-                  ] as const
-                ).map((item) => {
-                  const isActive = activeSection === item.id;
-                  return (
-                    <a
-                      key={item.id}
-                      href={item.href}
-                      data-tab-key={item.id}
-                      data-tab-active={isActive ? "true" : "false"}
-                      aria-current={isActive ? "location" : undefined}
-                      onClick={(event) => navigateToSection(item.id, event)}
-                      className={`nav-pill-btn relative z-10 inline-flex min-h-11 items-center justify-center rounded-xl border border-transparent px-4 text-xs font-medium transition-[color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 motion-safe:active:scale-[0.97] ${
-                        isActive ? "text-[#F4F0FA]" : "text-[#B2A7C8] hover:text-[#EAE3F7]"
-                      }`}
+              <div className="flex items-center">
+                <div
+                  ref={navListRef}
+                  data-indicator-ready="false"
+                  className="relative flex items-center gap-1"
+                >
+                  <SlidingTabIndicator
+                    containerRef={navListRef}
+                    activeKey={activeSection}
+                    prefersReducedMotion={prefersReducedMotion}
+                    className="rounded-xl border border-[#C084FC]/30 bg-[#8B5CF6]/22"
+                  />
+                  {(
+                    [
+                      {
+                        id: "profile" as const,
+                        href: "#profile",
+                        label: config.navigation.profileLabel,
+                      },
+                      {
+                        id: "projects" as const,
+                        href: "#projects",
+                        label: config.navigation.projectsLabel,
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const isActive = activeSection === item.id;
+                    return (
+                      <a
+                        key={item.id}
+                        href={item.href}
+                        data-tab-key={item.id}
+                        data-tab-active={isActive ? "true" : "false"}
+                        aria-current={isActive ? "location" : undefined}
+                        onClick={(event) => navigateToSection(item.id, event)}
+                        className={`nav-pill-btn relative z-10 inline-flex min-h-11 items-center justify-center rounded-xl border border-transparent px-4 text-xs font-medium transition-[color,transform] duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70 motion-safe:active:scale-[0.97] ${
+                          isActive ? "text-[#F4F0FA]" : "text-[#B2A7C8] hover:text-[#EAE3F7]"
+                        }`}
+                      >
+                        {item.label}
+                      </a>
+                    );
+                  })}
+                </div>
+
+                {/* Restore player shortcut kept OUTSIDE navListRef so SlidingTabIndicator never re-measures (G16) */}
+                <AnimatePresence initial={false}>
+                  {playerDismissed ? (
+                    <motion.div
+                      key="nav-restore-player-wrap"
+                      initial={
+                        prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.86 }
+                      }
+                      animate={
+                        prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }
+                      }
+                      exit={
+                        prefersReducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, scale: 0.86 }
+                      }
+                      transition={{ duration: 0.16, ease: EASE_OUT }}
+                      className="flex shrink-0 items-center"
                     >
-                      {item.label}
-                    </a>
-                  );
-                })}
+                      <span
+                        aria-hidden="true"
+                        className="mx-1 h-4 w-px bg-[#C084FC]/[0.18]"
+                      />
+                      <button
+                        type="button"
+                        data-testid="nav-restore-player"
+                        onClick={handleRestorePlayer}
+                        aria-label="Включить музыкальный плеер"
+                        title="Включить музыкальный плеер"
+                        className="player-icon-btn nav-icon-btn inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#C084FC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C084FC]/70"
+                      >
+                        <Music className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
             </motion.nav>
           ) : null}
@@ -426,6 +555,10 @@ export function App({ config = defaultProfile }: AppProps) {
                   entered={entered}
                   enablePointerFx={enablePointerFx}
                   music={music}
+                  playerRef={embeddedPlayerRef}
+                  playerDismissed={playerDismissed}
+                  onDismissPlayer={handleDismissPlayer}
+                  onRestorePlayer={handleRestorePlayer}
                   pointerX={pointerX}
                   pointerY={pointerY}
                   onEngageChange={setIsEngaged}
@@ -458,21 +591,40 @@ export function App({ config = defaultProfile }: AppProps) {
             ) : null}
           </section>
 
-          {/* Atmospheric horizon transition seam + Projects portfolio section */}
+          {/* Atmospheric horizon transition seam corridor with crawling Brushbuddy */}
           {hasProjects ? (
             <div ref={projectsSentinelRef} className="relative w-full">
               <div
-                aria-hidden="true"
-                className="pointer-events-none mx-auto flex w-full max-w-6xl items-center justify-center px-4 sm:px-6 2xl:max-w-[1260px]"
+                ref={seamZoneRef}
+                data-testid="scroll-seam-zone"
+                className="relative mx-auto flex w-full max-w-6xl flex-col justify-end px-4 py-5 sm:px-6 sm:py-7 2xl:max-w-[1260px]"
               >
-                <motion.div
-                  style={
-                    prefersReducedMotion
-                      ? { scaleX: 1, opacity: 1 }
-                      : { scaleX: seamScaleX, opacity: seamOpacity }
-                  }
-                  className="h-px w-full origin-center bg-gradient-to-r from-transparent via-[#C084FC]/35 to-transparent"
-                />
+                {config.scrollCompanion ? (
+                  <ScrollFollowerBrushbuddy
+                    companion={config.scrollCompanion}
+                    seamRef={seamZoneRef}
+                    entered={entered}
+                    hasProjects={hasProjects}
+                    activeSection={activeSection}
+                    pointerX={pointerX}
+                    pointerY={pointerY}
+                    enablePointerFx={enablePointerFx}
+                    onNavigate={navigateToSection}
+                  />
+                ) : null}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none flex w-full items-center justify-center"
+                >
+                  <motion.div
+                    style={
+                      prefersReducedMotion
+                        ? { scaleX: 1, opacity: 1 }
+                        : { scaleX: seamScaleX, opacity: seamOpacity }
+                    }
+                    className="h-px w-full origin-center bg-gradient-to-r from-transparent via-[#C084FC]/35 to-transparent"
+                  />
+                </div>
               </div>
 
               <ProjectsSection
@@ -488,18 +640,12 @@ export function App({ config = defaultProfile }: AppProps) {
             </div>
           ) : null}
 
-          {config.scrollCompanion && hasProjects ? (
-            <ScrollFollowerBrushbuddy
-              companion={config.scrollCompanion}
-              entered={entered}
-              hasProjects={hasProjects}
-              activeSection={activeSection}
-              pointerX={pointerX}
-              pointerY={pointerY}
-              enablePointerFx={enablePointerFx}
-              onNavigate={navigateToSection}
-            />
-          ) : null}
+          {/* Corner liquid-droplet mini-player (shown only after embedded player scrolls past top edge) */}
+          <FloatingMusicDock
+            player={music}
+            visible={entered && !playerDismissed && embeddedPlayerPastTop}
+            onDismiss={handleDismissPlayer}
+          />
         </main>
 
         {/* Single root Sonner toaster */}

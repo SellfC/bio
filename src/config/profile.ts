@@ -6,6 +6,7 @@ import brushbuddyAnimeArt from "../assets/art/brushbuddy-anime.png";
 import olruggioSittingArt from "../assets/art/olruggio-sitting-manga.png";
 import olruggioAnimeArt from "../assets/art/olruggio-anime-full.png";
 import brushbuddyCurledArt from "../assets/art/brushbuddy-curled.png";
+import brushbuddyCrawlerArt from "../assets/art/brushbuddy-crawler.png";
 import avatarYawn from "../assets/raw/avatar-yawn.jpg";
 
 /**
@@ -23,8 +24,10 @@ export const curatedArt = {
   olruggioSittingManga: olruggioSittingArt,
   /** Официальный цветной аниме-арт Оругио (RGBA) — альтернативный полноростовой арт */
   olruggioAnimeFull: olruggioAnimeArt,
-  /** Свернувшийся кисточник (Archives 2026, RGBA) — акцент-компаньон в секции проектов */
+  /** Свернувшийся кисточник (Archives 2026, RGBA) — орбитальный компаньон у кнопки GitHub */
   brushbuddyCurled: brushbuddyCurledArt,
+  /** Ползущий боком кисточник (RGBA) — переползает по линии-разделителю Hero ↔ Проекты */
+  brushbuddyCrawler: brushbuddyCrawlerArt,
 } as const;
 
 export interface DiscordContact {
@@ -200,10 +203,10 @@ export const profile: ProfileConfig = {
     height: 330,
   },
   scrollCompanion: {
-    image: curatedArt.brushbuddyAnime,
-    alt: "Кисточник-спутник",
-    width: 860,
-    height: 624,
+    image: curatedArt.brushbuddyCrawler,
+    alt: "Ползущий кисточник",
+    width: 720,
+    height: 439,
     toProjectsLabel: "Перелететь к проектам с кисточником",
     toProfileLabel: "Вернуться к профилю с кисточником",
     hintToProjects: "К проектам",

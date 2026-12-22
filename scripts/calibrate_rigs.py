@@ -34,6 +34,7 @@ OLRUGGIO_SRC = ROOT / "src" / "assets" / "character-full.png"
 BRUSHBUDDIES_SRC = ROOT / "src" / "assets" / "brushbuddies.png"
 CURLED_SRC = ROOT / "src" / "assets" / "art" / "brushbuddy-curled.png"
 FOLLOWER_SRC = ROOT / "src" / "assets" / "art" / "brushbuddy-anime.png"
+CRAWLER_SRC = ROOT / "src" / "assets" / "art" / "brushbuddy-crawler.png"
 
 SLATE_BG = (126, 134, 148)  # #7E8694 neutral mid-slate separating black ink & white cloth
 OBSIDIAN_BG = (5, 3, 10)    # #05030A site background
@@ -1526,19 +1527,160 @@ def calibrate_follower() -> None:
     )
 
 
+def calibrate_crawler() -> None:
+    work_dir = RIG_WORK / "brushbuddy-crawler"
+    raw_dir = work_dir / "raw"
+    out_dir = RIG_OUT / "brushbuddy-crawler"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    orig_rgba = load_rgba(CRAWLER_SRC)
+    master_opaque = np.array(Image.open(work_dir / "master_opaque.png").convert("RGB"), dtype=np.uint8)
+    oh, ow = orig_rgba.shape[:2]
+
+    final_layers: dict[str, np.ndarray] = {}
+    total_bytes = 0
+    for name in ("01_tail", "04_paws_a", "05_paws_b", "02_body_back", "03_body_front_head"):
+        raw = load_rgba(raw_dir / f"{name}.png")
+        cleaned = clean_stray_alpha_and_halo(raw)
+        final_layers[name] = cleaned
+        b = save_webp(cleaned, out_dir / f"{name}.webp", quality=92)
+        total_bytes += b
+        print(f"  -> crawler/{name}.webp: {b/1024:.1f} KB")
+
+    with Image.open(raw_dir / "06_eyes_blink_opaque.png") as e_img:
+        e_rgb = np.array(e_img.convert("RGB"), dtype=np.uint8)
+    eyes_rgba, eye_box_px = extract_single_eye_patch(
+        e_rgb,
+        master_opaque,
+        final_layers["03_body_front_head"],
+        (598, 224, 686, 268),
+        diff_thresh=14.0,
+    )
+    final_layers["06_eyes_blink"] = eyes_rgba
+    b_eye = save_webp(eyes_rgba, out_dir / "06_eyes_blink.webp", quality=92)
+    total_bytes += b_eye
+    print(f"  -> crawler/06_eyes_blink.webp: {b_eye/1024:.1f} KB (box={eye_box_px})")
+
+    lp = json.loads((work_dir / "local_pivots.json").read_text(encoding="utf-8"))
+    primary_box = None
+    if eye_box_px:
+        primary_box = {
+            "x": round(eye_box_px["x0"] / ow, 4),
+            "y": round(eye_box_px["y0"] / oh, 4),
+            "w": round((eye_box_px["x1"] - eye_box_px["x0"]) / ow, 4),
+            "h": round((eye_box_px["y1"] - eye_box_px["y0"]) / oh, 4),
+        }
+
+    rig_manifest: dict[str, Any] = {
+        "id": "brushbuddy-crawler",
+        "width": ow,
+        "height": oh,
+        "eyeBoxes": {"primary": primary_box},
+        "bones": [
+            {
+                "id": "01_tail",
+                "label": "Хвост-кисточка",
+                "parent": "02_body_back",
+                "zIndex": 10,
+                "pivotX": float(lp["01_tail"][0]),
+                "pivotY": float(lp["01_tail"][1]),
+                "minDeg": -18,
+                "maxDeg": 18,
+                "parallax": -0.3,
+            },
+            {
+                "id": "04_paws_a",
+                "label": "Задние лапки",
+                "parent": "02_body_back",
+                "zIndex": 14,
+                "pivotX": float(lp["04_paws_a"][0]),
+                "pivotY": float(lp["04_paws_a"][1]),
+                "minDeg": -20,
+                "maxDeg": 20,
+                "parallax": 0.2,
+            },
+            {
+                "id": "02_body_back",
+                "label": "Задняя часть тела",
+                "parent": None,
+                "zIndex": 20,
+                "pivotX": float(lp["02_body_back"][0]),
+                "pivotY": float(lp["02_body_back"][1]),
+                "minDeg": -8,
+                "maxDeg": 8,
+                "parallax": 0.4,
+            },
+            {
+                "id": "03_body_front_head",
+                "label": "Передняя часть и голова",
+                "parent": "02_body_back",
+                "zIndex": 30,
+                "pivotX": float(lp["03_body_front_head"][0]),
+                "pivotY": float(lp["03_body_front_head"][1]),
+                "minDeg": -10,
+                "maxDeg": 10,
+                "parallax": 0.75,
+            },
+            {
+                "id": "05_paws_b",
+                "label": "Передние лапки",
+                "parent": "03_body_front_head",
+                "zIndex": 16,
+                "pivotX": float(lp["05_paws_b"][0]),
+                "pivotY": float(lp["05_paws_b"][1]),
+                "minDeg": -20,
+                "maxDeg": 20,
+                "parallax": 0.2,
+            },
+        ],
+    }
+    (out_dir / "rig.json").write_text(json.dumps(rig_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (out_dir / "index.ts").write_text(
+        'import tailLayer from "./01_tail.webp";\n'
+        'import pawsALayer from "./04_paws_a.webp";\n'
+        'import bodyBackLayer from "./02_body_back.webp";\n'
+        'import bodyFrontLayer from "./03_body_front_head.webp";\n'
+        'import pawsBLayer from "./05_paws_b.webp";\n'
+        'import eyesBlinkLayer from "./06_eyes_blink.webp";\n'
+        'import manifestJson from "./rig.json";\n'
+        'import type { RigManifest } from "../../../lib/rigEngine";\n\n'
+        'export const crawlerBrushbuddyRigManifest = manifestJson as RigManifest;\n\n'
+        'export const crawlerBrushbuddyRigLayers: Record<string, string> = {\n'
+        '  "01_tail": tailLayer,\n'
+        '  "04_paws_a": pawsALayer,\n'
+        '  "02_body_back": bodyBackLayer,\n'
+        '  "03_body_front_head": bodyFrontLayer,\n'
+        '  "05_paws_b": pawsBLayer,\n'
+        '  "06_eyes_blink": eyesBlinkLayer,\n'
+        '};\n',
+        encoding="utf-8",
+    )
+    print(f"[brushbuddy-crawler] total WebP size: {total_bytes/1024:.1f} KB")
+
+    render_qa_sheets(
+        "brushbuddy-crawler",
+        orig_rgba,
+        final_layers,
+        ["01_tail", "04_paws_a", "05_paws_b", "02_body_back", "03_body_front_head", "06_eyes_blink"],
+        "06_eyes_blink",
+        rig_manifest,
+        stress_rotations={"01_tail": 14.0, "03_body_front_head": -8.0, "04_paws_a": 14.0, "05_paws_b": -14.0},
+        out_dir=work_dir,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
     prep = sub.add_parser("prepare")
     prep.add_argument(
         "--target",
-        choices=["olruggio", "brushbuddies", "curled", "follower", "all"],
+        choices=["olruggio", "brushbuddies", "curled", "follower", "crawler", "all"],
         default="all",
     )
     cal = sub.add_parser("calibrate")
     cal.add_argument(
         "--target",
-        choices=["olruggio", "brushbuddies", "curled", "follower", "all"],
+        choices=["olruggio", "brushbuddies", "curled", "follower", "crawler", "all"],
         default="all",
     )
     args = parser.parse_args()
@@ -1552,6 +1694,8 @@ def main() -> None:
             prepare_single_native(CURLED_SRC, RIG_WORK / "brushbuddy-curled", (255, 255, 255))
         if args.target in ("follower", "all"):
             prepare_single_native(FOLLOWER_SRC, RIG_WORK / "brushbuddy-follower", (250, 243, 230))
+        if args.target in ("crawler", "all"):
+            prepare_single_native(CRAWLER_SRC, RIG_WORK / "brushbuddy-crawler", (255, 255, 255))
     elif args.cmd == "calibrate":
         if args.target in ("olruggio", "all"):
             calibrate_olruggio()
@@ -1561,6 +1705,8 @@ def main() -> None:
             calibrate_curled()
         if args.target in ("follower", "all"):
             calibrate_follower()
+        if args.target in ("crawler", "all"):
+            calibrate_crawler()
 
 
 if __name__ == "__main__":

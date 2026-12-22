@@ -156,6 +156,34 @@
   -webkit-backdrop-filter: blur(14px) saturate(120%);
 }
 
+/* Liquid-droplet corner floating mini-player surface & safe-area anchor */
+.floating-dock-anchor {
+  left: max(1rem, env(safe-area-inset-left, 0px));
+  bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .floating-dock-anchor {
+    left: max(1.25rem, env(safe-area-inset-left, 0px));
+    bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.floating-dock-surface {
+  background: linear-gradient(
+    155deg,
+    rgba(16, 10, 30, 0.9) 0%,
+    rgba(11, 6, 21, 0.88) 60%,
+    rgba(8, 5, 16, 0.94) 100%
+  );
+  border: 1px solid rgba(192, 132, 252, 0.22);
+  box-shadow:
+    0 18px 42px -14px rgba(0, 0, 0, 0.88),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(16px) saturate(125%);
+  -webkit-backdrop-filter: blur(16px) saturate(125%);
+}
+
 /* Obsidian-amethyst portfolio project card */
 .project-glass-card {
   background: linear-gradient(
@@ -365,6 +393,22 @@
 
   .nav-pill-btn {
     min-height: 2.25rem;
+  }
+
+  .nav-icon-btn {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+
+  .player-dismiss-btn {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  .dock-play-btn,
+  .dock-icon-btn {
+    width: 2rem;
+    height: 2rem;
   }
 
   .player-transport-btn {

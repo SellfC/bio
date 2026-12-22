@@ -28,6 +28,10 @@ interface BioCardProps {
   entered: boolean;
   enablePointerFx: boolean;
   music: MusicPlayerState;
+  playerRef?: React.RefObject<HTMLElement | null>;
+  playerDismissed?: boolean;
+  onDismissPlayer?: () => void;
+  onRestorePlayer?: () => void;
   pointerX?: MotionValue<number>;
   pointerY?: MotionValue<number>;
   onEngageChange: (engaged: boolean) => void;
@@ -201,6 +205,10 @@ export function BioCard({
   entered,
   enablePointerFx,
   music,
+  playerRef,
+  playerDismissed = false,
+  onDismissPlayer,
+  onRestorePlayer,
   pointerX,
   pointerY,
   onEngageChange,
@@ -650,8 +658,14 @@ export function BioCard({
             ) : null}
           </nav>
 
-          {/* Compact integrated music player (standby or active playlist mode) */}
-          <MusicPlayer player={music} />
+          {/* Compact integrated music player (standby, active, or collapsed restore row) */}
+          <MusicPlayer
+            player={music}
+            containerRef={playerRef}
+            isDismissed={playerDismissed}
+            onDismiss={onDismissPlayer}
+            onRestore={onRestorePlayer}
+          />
         </div>
       </section>
     </motion.div>

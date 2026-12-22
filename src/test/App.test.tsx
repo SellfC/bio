@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { motionValue } from "framer-motion";
 import { App } from "../App";
 import { AnimatedCharacter } from "../components/AnimatedCharacter";
@@ -9,6 +9,7 @@ import { MagicAtmosphereCanvas } from "../components/MagicAtmosphereCanvas";
 import { OlruggioRig } from "../components/OlruggioRig";
 import { ScrollFollowerBrushbuddy } from "../components/ScrollFollowerBrushbuddy";
 import { emitMagicBurst } from "../lib/magicFxBus";
+import { sampleRoundedRectPerimeter } from "../lib/perimeterPath";
 import {
   BlinkController,
   DampedSpring,
@@ -153,8 +154,16 @@ describe("Bio site interactions and invariants", () => {
       name: new RegExp(profile.entry.prompt, "i"),
     });
     const main = document.querySelector("main");
+    const appShell = main?.parentElement as HTMLElement;
     expect(main).toHaveAttribute("aria-hidden", "true");
     expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(appShell.className).toContain("h-[100dvh]");
+    expect(appShell.className).toContain("overflow-hidden");
+
+    const lockedWheel = new WheelEvent("wheel", { deltaY: 600, cancelable: true });
+    window.dispatchEvent(lockedWheel);
+    expect(lockedWheel.defaultPrevented).toBe(true);
 
     fireEvent.click(curtainButton);
 
@@ -162,6 +171,13 @@ describe("Bio site interactions and invariants", () => {
       expect(main).toHaveAttribute("aria-hidden", "false");
     });
     expect(document.documentElement.style.overflow).toBe("");
+    expect(document.body.style.overflow).toBe("");
+    expect(appShell.className).toContain("min-h-[100dvh]");
+    expect(appShell.className).toContain("overflow-x-clip");
+
+    const unlockedWheel = new WheelEvent("wheel", { deltaY: 600, cancelable: true });
+    window.dispatchEvent(unlockedWheel);
+    expect(unlockedWheel.defaultPrevented).toBe(false);
     unmount();
 
     // Unmounting while curtain is still visible also restores document overflow
@@ -2699,15 +2715,17 @@ describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy",
     }
   });
 
-  it("gates ScrollFollowerBrushbuddy on entered & hasProjects, navigates via scroll-spy lock, and supports reduced motion", () => {
+  it("gates ScrollFollowerBrushbuddy inside the seam corridor on entered & hasProjects and navigates via scroll-spy lock", () => {
     const emptyConfig: ProfileConfig = { ...profile, projects: [] };
     const noProj = render(<App config={emptyConfig} />);
     fireEvent.keyDown(window, { key: "Enter" });
+    expect(screen.queryByTestId("scroll-seam-zone")).not.toBeInTheDocument();
     expect(screen.queryByTestId("scroll-follower-brushbuddy")).not.toBeInTheDocument();
     noProj.unmount();
 
     render(<App />);
-    const followerBefore = screen.getByTestId("scroll-follower-brushbuddy");
+    const seamZone = screen.getByTestId("scroll-seam-zone");
+    const followerBefore = within(seamZone).getByTestId("scroll-follower-brushbuddy");
     expect(followerBefore).toHaveAttribute("data-visible", "false");
     const btnBefore = within(followerBefore).getByRole("button", { hidden: true });
     expect(btnBefore).toBeDisabled();
@@ -2733,11 +2751,14 @@ describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy",
     );
   });
 
-  it("runs ScrollFollowerBrushbuddy Canvas2D loop only when entered on xl+ desktop and omits canvas under reduced motion", async () => {
+  it("runs ScrollFollowerBrushbuddy seam crawler Canvas2D loop, pauses on IO/hidden, omits canvas under reduced motion, and cleans up rAF", async () => {
     const px = motionValue(0);
     const py = motionValue(0);
     const onNav = vi.fn();
     const companion = profile.scrollCompanion!;
+    const seamEl = document.createElement("div");
+    document.body.appendChild(seamEl);
+    const seamRef = { current: seamEl };
 
     const mockCtx = createMockCanvas2dContext();
     const getContextSpy = vi
@@ -2746,31 +2767,43 @@ describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy",
         type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
       );
     const OriginalImage = globalThis.Image;
-    vi.stubGlobal("Image", makeMockRigImageClass(860, 624));
+    vi.stubGlobal("Image", makeMockRigImageClass(720, 439));
+
+    const OriginalIO = globalThis.IntersectionObserver;
+    let ioCallback: IntersectionObserverCallback | null = null;
+    class MockIO {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallback = cb;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = vi.fn(() => []);
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+    vi.stubGlobal("IntersectionObserver", MockIO);
 
     const origMatchMedia = window.matchMedia;
-    let wideMatches = true;
     let reducedMatches = false;
-    const listeners = new Map<string, Set<(e: MediaQueryListEvent) => void>>();
+    const listeners = new Set<(e: MediaQueryListEvent) => void>();
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       writable: true,
       value: (query: string) => ({
         get matches() {
-          if (query === "(min-width: 1280px)") return wideMatches;
-          if (query === "(prefers-reduced-motion: reduce)") return reducedMatches;
-          return false;
+          return query === "(prefers-reduced-motion: reduce)" ? reducedMatches : false;
         },
         media: query,
         onchange: null,
         addListener: () => {},
         removeListener: () => {},
         addEventListener: (_t: string, cb: (e: MediaQueryListEvent) => void) => {
-          if (!listeners.has(query)) listeners.set(query, new Set());
-          listeners.get(query)?.add(cb);
+          if (query === "(prefers-reduced-motion: reduce)") listeners.add(cb);
         },
         removeEventListener: (_t: string, cb: (e: MediaQueryListEvent) => void) => {
-          listeners.get(query)?.delete(cb);
+          listeners.delete(cb);
         },
         dispatchEvent: () => false,
       }),
@@ -2787,6 +2820,7 @@ describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy",
       const { container, rerender, unmount } = render(
         <ScrollFollowerBrushbuddy
           companion={companion}
+          seamRef={seamRef}
           entered={false}
           hasProjects={true}
           activeSection="profile"
@@ -2802,10 +2836,12 @@ describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy",
       });
       const rigEl = container.querySelector('[data-rig-active="true"]') as HTMLElement;
       expect(rigEl).toHaveAttribute("data-rig-loop", "paused");
+      expect(container.querySelector('[data-facing="right"]')).toBeInTheDocument();
 
       rerender(
         <ScrollFollowerBrushbuddy
           companion={companion}
+          seamRef={seamRef}
           entered={true}
           hasProjects={true}
           activeSection="profile"
@@ -2818,19 +2854,34 @@ describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy",
       expect(rigEl).toHaveAttribute("data-rig-loop", "running");
       expect(rafSpy).toHaveBeenCalled();
 
-      // Narrow screen (<1280px) pauses Canvas2D loop
+      // IO offscreen pauses and visible resumes
       act(() => {
-        wideMatches = false;
-        listeners.get("(min-width: 1280px)")?.forEach((cb) =>
-          cb({ matches: false, media: "(min-width: 1280px)" } as MediaQueryListEvent),
+        ioCallback?.(
+          [{ isIntersecting: false } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
         );
       });
       expect(rigEl).toHaveAttribute("data-rig-loop", "paused");
+      act(() => {
+        ioCallback?.(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+      });
+      expect(rigEl).toHaveAttribute("data-rig-loop", "running");
+
+      // document.hidden pauses and visible resumes
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      fireEvent(document, new Event("visibilitychange"));
+      expect(rigEl).toHaveAttribute("data-rig-loop", "paused");
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      fireEvent(document, new Event("visibilitychange"));
+      expect(rigEl).toHaveAttribute("data-rig-loop", "running");
 
       // Reduced motion removes canvas completely
       act(() => {
         reducedMatches = true;
-        listeners.get("(prefers-reduced-motion: reduce)")?.forEach((cb) =>
+        listeners.forEach((cb) =>
           cb({ matches: true, media: "(prefers-reduced-motion: reduce)" } as MediaQueryListEvent),
         );
       });
@@ -2839,6 +2890,8 @@ describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy",
       unmount();
       expect(cancelRafSpy).toHaveBeenCalled();
     } finally {
+      seamEl.remove();
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
       Object.defineProperty(window, "matchMedia", {
         configurable: true,
         writable: true,
@@ -2848,6 +2901,374 @@ describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy",
       rafSpy.mockRestore();
       cancelRafSpy.mockRestore();
       vi.stubGlobal("Image", OriginalImage);
+      vi.stubGlobal("IntersectionObserver", OriginalIO);
+    }
+  });
+});
+
+describe("Wave 5: rounded-rect perimeter helper & GithubOrbitCompanion", () => {
+  beforeEach(() => {
+    window.sessionStorage.removeItem("mybio.playerDismissed");
+  });
+
+  afterEach(() => {
+    window.sessionStorage.removeItem("mybio.playerDismissed");
+  });
+
+  it("samples rounded-rectangle perimeter tangents smoothly across edges, corners, and wrap-around", () => {
+    const w = 140;
+    const h = 44;
+    const r = 12;
+    const topMid = sampleRoundedRectPerimeter((w - 2 * r) * 0.5, w, h, r);
+    expect(topMid.y).toBeCloseTo(0, 3);
+    expect(topMid.angleDeg).toBeCloseTo(0, 3);
+
+    const arcLen = (Math.PI / 2) * r;
+    const topLen = w - 2 * r;
+    const sideLen = h - 2 * r;
+
+    const topRightCornerMid = sampleRoundedRectPerimeter(topLen + arcLen * 0.5, w, h, r);
+    expect(topRightCornerMid.angleDeg).toBeCloseTo(45, 2);
+
+    const rightMid = sampleRoundedRectPerimeter(topLen + arcLen + sideLen * 0.5, w, h, r);
+    expect(rightMid.x).toBeCloseTo(w, 3);
+    expect(rightMid.angleDeg).toBeCloseTo(90, 3);
+
+    const bottomMid = sampleRoundedRectPerimeter(
+      topLen + 2 * arcLen + sideLen + topLen * 0.5,
+      w,
+      h,
+      r,
+    );
+    expect(bottomMid.y).toBeCloseTo(h, 3);
+    expect(bottomMid.angleDeg).toBeCloseTo(180, 3);
+
+    const leftMid = sampleRoundedRectPerimeter(
+      2 * topLen + 3 * arcLen + sideLen + sideLen * 0.5,
+      w,
+      h,
+      r,
+    );
+    expect(leftMid.x).toBeCloseTo(0, 3);
+    expect(leftMid.angleDeg).toBeCloseTo(270, 3);
+
+    const wrapped = sampleRoundedRectPerimeter(topMid.perimeter + (w - 2 * r) * 0.5, w, h, r);
+    expect(wrapped.x).toBeCloseTo(topMid.x, 3);
+    expect(wrapped.y).toBeCloseTo(topMid.y, 3);
+    expect(wrapped.angleDeg).toBeCloseTo(topMid.angleDeg, 3);
+  });
+
+  it("wraps 'Весь GitHub' link with orbiting Brushbuddy while keeping the link accessible and supporting reduced motion", () => {
+    const origMatchMedia = window.matchMedia;
+    let reducedMatches = true;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)" ? reducedMatches : false,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+
+    try {
+      const { unmount } = render(<App />);
+      fireEvent.keyDown(window, { key: "Enter" });
+
+      const stage = screen.getByTestId("github-orbit-stage");
+      const githubLink = within(stage).getByRole("link", {
+        name: new RegExp(profile.projectsSection.githubProfileCta, "i"),
+      });
+      expect(githubLink).toHaveAttribute("href", profile.github?.url);
+      expect(githubLink).toHaveAttribute("rel", "noopener noreferrer");
+
+      const orbitMover = within(stage).getByTestId("github-orbit-mover");
+      expect(orbitMover).toHaveAttribute("data-orbit-loop", "fallback");
+      expect(orbitMover.querySelector("canvas")).not.toBeInTheDocument();
+
+      const petButton = within(orbitMover).getByRole("button", {
+        name: /Погладить кисточника/i,
+      });
+      fireEvent.click(petButton);
+      unmount();
+
+      reducedMatches = false;
+      render(<App />);
+      fireEvent.keyDown(window, { key: "Enter" });
+      const activeMover = screen.getByTestId("github-orbit-mover");
+      expect(activeMover).toHaveAttribute("data-orbit-loop", "running");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
+});
+
+describe("Wave 6: FloatingMusicDock, droplet scroll handoff, dismiss & restore", () => {
+  afterEach(() => {
+    window.sessionStorage.removeItem("mybio.playerDismissed");
+  });
+
+  function installSpyIO() {
+    const observers: Array<{ target: Element | null; cb: IntersectionObserverCallback }> = [];
+    class SpyIO {
+      cb: IntersectionObserverCallback;
+      constructor(cb: IntersectionObserverCallback) {
+        this.cb = cb;
+      }
+      observe = vi.fn((el: Element) => {
+        observers.push({ target: el, cb: this.cb });
+      });
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = vi.fn(() => []);
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+    vi.stubGlobal("IntersectionObserver", SpyIO);
+    return {
+      fireFooter(isIntersecting: boolean, rect: { top: number; bottom: number; height: number }) {
+        const footerObs = [...observers]
+          .reverse()
+          .find(
+            (o) =>
+              o.target?.isConnected &&
+              o.target?.tagName === "FOOTER" &&
+              o.target?.getAttribute("aria-label") === "Музыкальный плеер",
+          );
+        expect(footerObs).toBeDefined();
+        act(() => {
+          footerObs?.cb(
+            [
+              {
+                isIntersecting,
+                boundingClientRect: {
+                  ...rect,
+                  left: 0,
+                  right: 400,
+                  width: 400,
+                  x: 0,
+                  y: rect.top,
+                  toJSON: () => ({}),
+                },
+              } as IntersectionObserverEntry,
+            ],
+            {} as IntersectionObserver,
+          );
+        });
+      },
+    };
+  }
+
+  it("shows FloatingMusicDock only after Enter and after embedded player scrolls past top edge", async () => {
+    const OriginalIO = globalThis.IntersectionObserver;
+    const spyIo = installSpyIO();
+    try {
+      render(<App />);
+      expect(screen.queryByTestId("floating-music-dock")).not.toBeInTheDocument();
+
+      // Past top before Enter still keeps dock hidden
+      spyIo.fireFooter(false, { top: -120, bottom: -10, height: 110 });
+      expect(screen.queryByTestId("floating-music-dock")).not.toBeInTheDocument();
+
+      // Back visible on Hero, then Enter
+      spyIo.fireFooter(true, { top: 400, bottom: 520, height: 120 });
+      fireEvent.keyDown(window, { key: "Enter" });
+      expect(screen.queryByTestId("floating-music-dock")).not.toBeInTheDocument();
+
+      // Below-the-fold embedded player must NOT trigger floating dock
+      spyIo.fireFooter(false, { top: 900, bottom: 1020, height: 120 });
+      expect(screen.queryByTestId("floating-music-dock")).not.toBeInTheDocument();
+
+      // Embedded player scrolled past top edge -> floating droplet dock appears
+      spyIo.fireFooter(false, { top: -120, bottom: -10, height: 110 });
+      const dock = await screen.findByTestId("floating-music-dock");
+      expect(dock).toHaveAttribute("data-player-mode", "standby");
+      expect(dock).toHaveAttribute("data-reduced-motion", "false");
+
+      // Scrolling back up hides dock cleanly
+      spyIo.fireFooter(true, { top: 320, bottom: 440, height: 120 });
+      await waitFor(() => {
+        expect(screen.queryByTestId("floating-music-dock")).not.toBeInTheDocument();
+      });
+    } finally {
+      vi.stubGlobal("IntersectionObserver", OriginalIO);
+    }
+  });
+
+  it("shares one Audio instance between BioCard and FloatingMusicDock with Play/Pause, Mute, tray, Escape, and dismiss/restore", async () => {
+    const OriginalIO = globalThis.IntersectionObserver;
+    const OriginalAudio = globalThis.Audio;
+    const createdAudios: MockAudioElement[] = [];
+
+    class TrackedAudio extends MockAudioElement {
+      constructor(src = "") {
+        super(src);
+        createdAudios.push(this);
+      }
+    }
+    vi.stubGlobal("Audio", TrackedAudio);
+    const spyIo = installSpyIO();
+
+    const playlistConfig: ProfileConfig = {
+      ...profile,
+      playlist: {
+        ...profile.playlist,
+        defaultVolume: 0.4,
+        autoplayOnEnter: false,
+        tracks: [
+          { id: "t1", title: "Lantern Echo", artist: "Olruggio", src: "audio/lantern.mp3" },
+          { id: "t2", title: "Ink Drift", artist: "Atelier", src: "audio/ink.mp3" },
+        ],
+      },
+    };
+
+    try {
+      render(<App config={playlistConfig} />);
+      fireEvent.keyDown(window, { key: "Enter" });
+      expect(createdAudios).toHaveLength(1);
+
+      // Start playback from embedded Hero player
+      const heroFooter = screen.getByRole("contentinfo", { name: /Музыкальный плеер/i });
+      fireEvent.click(within(heroFooter).getByRole("button", { name: /Воспроизвести: Lantern Echo/i }));
+      expect(createdAudios[0].playCalls).toBe(1);
+      expect(within(heroFooter).getByTestId("music-equalizer")).toBeInTheDocument();
+
+      // Scroll down so FloatingMusicDock appears -> SAME Audio instance stays playing
+      spyIo.fireFooter(false, { top: -180, bottom: -40, height: 140 });
+      const dock = await screen.findByTestId("floating-music-dock");
+      expect(createdAudios).toHaveLength(1);
+      expect(within(dock).getByTestId("floating-music-equalizer")).toBeInTheDocument();
+
+      // Mute / Unmute from dock
+      fireEvent.click(within(dock).getByRole("button", { name: /Выключить звук/i }));
+      expect(createdAudios[0].muted).toBe(true);
+      fireEvent.click(within(dock).getByRole("button", { name: /Включить звук/i }));
+      expect(createdAudios[0].muted).toBe(false);
+
+      // Open expanded controls tray, adjust volume, step Next track, and close via Escape
+      fireEvent.click(within(dock).getByRole("button", { name: /Настройки плеера и громкость/i }));
+      const volSlider = within(dock).getByLabelText(/Громкость мини-плеера/i);
+      fireEvent.change(volSlider, { target: { value: "0.7" } });
+      expect(createdAudios[0].volume).toBeCloseTo(0.7);
+
+      fireEvent.click(within(dock).getByRole("button", { name: /Следующий трек/i }));
+      expect(createdAudios).toHaveLength(2);
+      expect(within(dock).getByText("Ink Drift")).toBeInTheDocument();
+
+      fireEvent.keyDown(dock, { key: "Escape" });
+      await waitFor(() => {
+        expect(within(dock).queryByLabelText(/Громкость мини-плеера/i)).not.toBeInTheDocument();
+      });
+
+      // Dismiss from dock: pauses audio, hides dock, collapses Hero player, persists sessionStorage, shows top-nav restore icon
+      fireEvent.click(within(dock).getByRole("button", { name: /Отключить и скрыть плеер/i }));
+      expect(createdAudios[1].pauseCalls).toBeGreaterThanOrEqual(1);
+      expect(window.sessionStorage.getItem("mybio.playerDismissed")).toBe("1");
+      expect(heroFooter).toHaveAttribute("data-player-mode", "dismissed");
+      await waitFor(() => {
+        expect(screen.queryByTestId("floating-music-dock")).not.toBeInTheDocument();
+      });
+
+      // Restore from top nav while still scrolled down -> dock immediately reappears and sessionStorage clears
+      const restoreBtn = screen.getByTestId("nav-restore-player");
+      fireEvent.click(restoreBtn);
+      expect(window.sessionStorage.getItem("mybio.playerDismissed")).toBeNull();
+      expect(heroFooter).toHaveAttribute("data-player-mode", "active");
+      expect(await screen.findByTestId("floating-music-dock")).toBeInTheDocument();
+    } finally {
+      vi.stubGlobal("Audio", OriginalAudio);
+      vi.stubGlobal("IntersectionObserver", OriginalIO);
+    }
+  });
+
+  it("supports dismissing from BioCard player, blocks autoplay when sessionStorage dismissed, and flags reduced motion on dock", async () => {
+    const OriginalIO = globalThis.IntersectionObserver;
+    const OriginalAudio = globalThis.Audio;
+    const origMatchMedia = window.matchMedia;
+    const createdAudios: MockAudioElement[] = [];
+
+    class TrackedAudio extends MockAudioElement {
+      constructor(src = "") {
+        super(src);
+        createdAudios.push(this);
+      }
+    }
+    vi.stubGlobal("Audio", TrackedAudio);
+    const spyIo = installSpyIO();
+
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+
+    const autoplayConfig: ProfileConfig = {
+      ...profile,
+      playlist: {
+        ...profile.playlist,
+        autoplayOnEnter: true,
+        tracks: [{ id: "auto", title: "Night Theme", artist: "Atelier", src: "audio/night.mp3" }],
+      },
+    };
+
+    try {
+      // Pre-dismissed session prevents autoplay on Enter
+      window.sessionStorage.setItem("mybio.playerDismissed", "1");
+      const first = render(<App config={autoplayConfig} />);
+      fireEvent.keyDown(window, { key: "Enter" });
+      expect(createdAudios[0].playCalls).toBe(0);
+      expect(screen.getByRole("contentinfo", { name: /Музыкальный плеер/i })).toHaveAttribute(
+        "data-player-mode",
+        "dismissed",
+      );
+      expect(screen.getByTestId("nav-restore-player")).toBeInTheDocument();
+      first.unmount();
+
+      // Fresh session: dismiss directly from embedded BioCard footer
+      window.sessionStorage.removeItem("mybio.playerDismissed");
+      render(<App config={autoplayConfig} />);
+      fireEvent.keyDown(window, { key: "Enter" });
+      expect(createdAudios[1].playCalls).toBe(1);
+
+      const heroFooter = screen.getByRole("contentinfo", { name: /Музыкальный плеер/i });
+      fireEvent.click(within(heroFooter).getByRole("button", { name: /Отключить и скрыть плеер/i }));
+      expect(createdAudios[1].pauseCalls).toBeGreaterThanOrEqual(1);
+      expect(heroFooter).toHaveAttribute("data-player-mode", "dismissed");
+
+      // Restore via embedded row button, then verify reduced-motion attribute on dock
+      fireEvent.click(within(heroFooter).getByRole("button", { name: /Включить музыкальный плеер/i }));
+      expect(heroFooter).toHaveAttribute("data-player-mode", "active");
+
+      spyIo.fireFooter(false, { top: -150, bottom: -20, height: 130 });
+      const dock = await screen.findByTestId("floating-music-dock");
+      expect(dock).toHaveAttribute("data-reduced-motion", "true");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+      vi.stubGlobal("Audio", OriginalAudio);
+      vi.stubGlobal("IntersectionObserver", OriginalIO);
     }
   });
 });

@@ -29,6 +29,8 @@ export interface CurledBrushbuddyRigProps {
   pointerY?: MotionValue<number>;
   enablePointerFx: boolean;
   prefersReducedMotion: boolean;
+  facingScaleX?: number;
+  crawlSpeed?: MotionValue<number>;
   className?: string;
   onRigStateChange?: (active: boolean) => void;
 }
@@ -55,6 +57,8 @@ export function CurledBrushbuddyRig({
   pointerY,
   enablePointerFx,
   prefersReducedMotion,
+  facingScaleX = 1,
+  crawlSpeed,
   className = "",
   onRigStateChange,
 }: CurledBrushbuddyRigProps) {
@@ -67,6 +71,8 @@ export function CurledBrushbuddyRig({
   const enablePointerRef = useRef(enablePointerFx);
   const pointerXRef = useRef(pointerX);
   const pointerYRef = useRef(pointerY);
+  const facingRef = useRef(facingScaleX);
+  const crawlSpeedRef = useRef(crawlSpeed);
   const awakeHoldRef = useRef(0);
   const pendingWakeImpulseRef = useRef(0);
   const prevTapRef = useRef(tapCount);
@@ -76,6 +82,8 @@ export function CurledBrushbuddyRig({
   enablePointerRef.current = enablePointerFx;
   pointerXRef.current = pointerX;
   pointerYRef.current = pointerY;
+  facingRef.current = facingScaleX;
+  crawlSpeedRef.current = crawlSpeed;
 
   const showRig = !prefersReducedMotion && rigReady;
 
@@ -180,6 +188,7 @@ export function CurledBrushbuddyRig({
     let isVisible = true;
     let assetsLoaded = false;
     let simTime = 0;
+    let crawlPhase = 0;
     let lastTimestamp = 0;
     let smoothPtrX = 0;
     let smoothPtrY = 0;
@@ -244,20 +253,26 @@ export function CurledBrushbuddyRig({
         }
       }
 
+      // Gentle crawling inchworm ripple when orbiting around a button (fades cleanly to 0 when hovered)
+      const speed = crawlSpeedRef.current ? Math.max(0, crawlSpeedRef.current.get()) : 0;
+      crawlPhase += dt * speed * 5.2;
+      const crawlWave = Math.sin(crawlPhase) * speed;
+
       // ~3.8s cozy breathing cycle
       const breathPhase = simTime * ((Math.PI * 2) / 3.8);
       const breath = Math.sin(breathPhase);
 
       const bodyTr = transforms["02_body"];
       resetBoneTransform(bodyTr);
-      bodyTr.scaleY = 1 + 0.024 * breath + 0.016 * awakeBlend;
-      bodyTr.scaleX = 1 - 0.016 * breath - 0.010 * awakeBlend;
-      bodyTr.rotRad = breath * 0.012;
+      bodyTr.scaleY = 1 + 0.024 * breath + 0.016 * awakeBlend - 0.038 * crawlWave;
+      bodyTr.scaleX = 1 - 0.016 * breath - 0.010 * awakeBlend + 0.05 * crawlWave;
+      bodyTr.rotRad = breath * 0.012 + crawlWave * 0.032;
 
-      // Lazy sleepy tail sway that speeds up & widens joyfully when woken
-      const wagSpeed = 1 + awakeBlend * 2.1;
-      const wagAmp = 0.048 + awakeBlend * 0.092;
-      const tailTarget = Math.sin(simTime * 1.65 * wagSpeed - 0.8) * wagAmp;
+      // Lazy sleepy tail sway that speeds up & widens joyfully when woken or crawling
+      const wagSpeed = 1 + awakeBlend * 2.1 + speed * 0.65;
+      const wagAmp = 0.048 + awakeBlend * 0.092 + speed * 0.055;
+      const tailTarget =
+        Math.sin(simTime * 1.65 * wagSpeed - 0.8) * wagAmp + crawlWave * 0.065;
       const tailTr = transforms["01_tail"];
       resetBoneTransform(tailTr);
       tailTr.rotRad = tailSpring.step(dt, tailTarget, smoothPtrX * awakeBlend * 0.2);
@@ -265,6 +280,7 @@ export function CurledBrushbuddyRig({
       // Sleepy bob that lifts attentively toward cursor when awake
       const headTarget =
         breath * 0.02 +
+        crawlWave * 0.038 +
         awakeBlend * (-0.055 + smoothPtrX * 0.045 - smoothPtrY * 0.025);
       const headTr = transforms["03_head"];
       resetBoneTransform(headTr);
@@ -290,6 +306,7 @@ export function CurledBrushbuddyRig({
         byIdCache,
         computedCache,
         insetPad: INSET_PAD,
+        facingScaleX: facingRef.current,
         extraOverlays,
       });
     };
@@ -428,7 +445,10 @@ export function CurledBrushbuddyRig({
         loading="lazy"
         decoding="async"
         draggable={false}
-        style={{ aspectRatio: `${width} / ${height}` }}
+        style={{
+          aspectRatio: `${width} / ${height}`,
+          transform: facingScaleX < 0 ? "scaleX(-1)" : undefined,
+        }}
         className={`companion-shadow block h-auto w-full object-contain ${
           showRig ? "opacity-0" : "opacity-100"
         }`}

@@ -1,0 +1,70 @@
+{
+  "id": "brushbuddy-crawler",
+  "width": 720,
+  "height": 439,
+  "eyeBoxes": {
+    "primary": {
+      "x": 0.8333,
+      "y": 0.5125,
+      "w": 0.1181,
+      "h": 0.0934
+    }
+  },
+  "bones": [
+    {
+      "id": "01_tail",
+      "label": "Хвост-кисточка",
+      "parent": "02_body_back",
+      "zIndex": 10,
+      "pivotX": 0.3278,
+      "pivotY": 0.6697,
+      "minDeg": -18,
+      "maxDeg": 18,
+      "parallax": -0.3
+    },
+    {
+      "id": "04_paws_a",
+      "label": "Задние лапки",
+      "parent": "02_body_back",
+      "zIndex": 14,
+      "pivotX": 0.4,
+      "pivotY": 0.7836,
+      "minDeg": -20,
+      "maxDeg": 20,
+      "parallax": 0.2
+    },
+    {
+      "id": "02_body_back",
+      "label": "Задняя часть тела",
+      "parent": null,
+      "zIndex": 20,
+      "pivotX": 0.4444,
+      "pivotY": 0.7244,
+      "minDeg": -8,
+      "maxDeg": 8,
+      "parallax": 0.4
+    },
+    {
+      "id": "03_body_front_head",
+      "label": "Передняя часть и голова",
+      "parent": "02_body_back",
+      "zIndex": 30,
+      "pivotX": 0.5694,
+      "pivotY": 0.6515,
+      "minDeg": -10,
+      "maxDeg": 10,
+      "parallax": 0.75
+    },
+    {
+      "id": "05_paws_b",
+      "label": "Передние лапки",
+      "parent": "03_body_front_head",
+      "zIndex": 16,
+      "pivotX": 0.7306,
+      "pivotY": 0.7836,
+      "minDeg": -20,
+      "maxDeg": 20,
+      "parallax": 0.2
+    }
+  ]
+}
