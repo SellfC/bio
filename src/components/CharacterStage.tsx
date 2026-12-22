@@ -145,7 +145,7 @@ export function CharacterStage({
 
   return (
     <motion.div
-      className="relative z-10 -mb-2 flex w-[172px] shrink-0 select-none justify-center sm:-mb-3 sm:w-[204px] md:z-10 md:mb-0 md:w-[300px] md:self-end lg:w-[390px] xl:w-[440px]"
+      className="relative z-10 -mb-2 flex w-[172px] shrink-0 select-none justify-center sm:-mb-3 sm:w-[204px] md:z-10 md:mb-0 md:w-[300px] lg:w-[390px] xl:w-[440px]"
       initial={entranceInitial}
       animate={entranceAnimate}
       transition={

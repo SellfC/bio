@@ -1,0 +1,37 @@
+{
+  "id": "brushbuddy-follower",
+  "width": 860,
+  "height": 624,
+  "eyeBoxes": {
+    "primary": {
+      "x": 0.3872,
+      "y": 0.1362,
+      "w": 0.207,
+      "h": 0.1282
+    }
+  },
+  "bones": [
+    {
+      "id": "01_body",
+      "label": "Голова и тело",
+      "parent": null,
+      "zIndex": 10,
+      "pivotX": 0.5291,
+      "pivotY": 0.6218,
+      "minDeg": -10,
+      "maxDeg": 10,
+      "parallax": 0.6
+    },
+    {
+      "id": "02_tail",
+      "label": "Хвост-кисточка",
+      "parent": "01_body",
+      "zIndex": 20,
+      "pivotX": 0.6628,
+      "pivotY": 0.5096,
+      "minDeg": -18,
+      "maxDeg": 18,
+      "parallax": -0.35
+    }
+  ]
+}

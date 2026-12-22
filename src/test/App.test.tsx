@@ -4,8 +4,10 @@ import { motionValue } from "framer-motion";
 import { App } from "../App";
 import { AnimatedCharacter } from "../components/AnimatedCharacter";
 import { BrushbuddiesRig } from "../components/BrushbuddiesRig";
+import { CurledBrushbuddyRig } from "../components/CurledBrushbuddyRig";
 import { MagicAtmosphereCanvas } from "../components/MagicAtmosphereCanvas";
 import { OlruggioRig } from "../components/OlruggioRig";
+import { ScrollFollowerBrushbuddy } from "../components/ScrollFollowerBrushbuddy";
 import { emitMagicBurst } from "../lib/magicFxBus";
 import {
   BlinkController,
@@ -2525,6 +2527,327 @@ describe("Wave 2 polish: 3D companion mount, scroll-spy lock, and Witch Hat Atel
       expect(disconnectSpy.mock.calls.length).toBe(disconnectCountAfterMount);
     } finally {
       vi.stubGlobal("ResizeObserver", OriginalRO);
+    }
+  });
+});
+
+describe("Wave 4: Hero lift, CurledBrushbuddyRig, and ScrollFollowerBrushbuddy", () => {
+  it("centers BioCard vertically in desktop Hero with upward lift classes instead of bottom-aligning at feet", () => {
+    render(<App />);
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    const stage = screen.getByTestId("bio-card-3d-stage");
+    expect(stage.className).toContain("md:-mt-4");
+    expect(stage.className).toContain("lg:-mt-6");
+
+    const heroRow = stage.parentElement as HTMLElement;
+    expect(heroRow.className).toContain("md:items-center");
+    expect(heroRow.className).not.toContain("md:items-end");
+  });
+
+  it("renders CurledBrushbuddyRig fallback, wakes up with clipped awake eyes on hover/click, pauses on IO/hidden, and cleans up rAF", async () => {
+    const px = motionValue(0.2);
+    const py = motionValue(-0.1);
+    const onRig = vi.fn();
+
+    // JSDOM fallback & reduced-motion omit canvas
+    const fallback = render(
+      <CurledBrushbuddyRig
+        fallbackSrc={curatedArt.brushbuddyCurled}
+        alt="Свернувшийся кисточник"
+        width={699}
+        height={565}
+        isHovered={false}
+        tapCount={0}
+        enablePointerFx={true}
+        prefersReducedMotion={false}
+      />,
+    );
+    expect(fallback.container.querySelector("img")).toHaveAttribute("width", "699");
+    expect(fallback.container.querySelector("img")).toHaveAttribute("height", "565");
+    expect(fallback.container.querySelector('[data-rig-active="false"]')).toBeInTheDocument();
+    fallback.rerender(
+      <CurledBrushbuddyRig
+        fallbackSrc={curatedArt.brushbuddyCurled}
+        alt="Свернувшийся кисточник"
+        width={699}
+        height={565}
+        isHovered={false}
+        tapCount={0}
+        enablePointerFx={true}
+        prefersReducedMotion={true}
+      />,
+    );
+    expect(fallback.container.querySelector("canvas")).not.toBeInTheDocument();
+    fallback.unmount();
+
+    const mockCtx = createMockCanvas2dContext();
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
+      );
+    const OriginalImage = globalThis.Image;
+    vi.stubGlobal("Image", makeMockRigImageClass(699, 565));
+
+    const OriginalIO = globalThis.IntersectionObserver;
+    let ioCallback: IntersectionObserverCallback | null = null;
+    class MockIO {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallback = cb;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = vi.fn(() => []);
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    }
+    vi.stubGlobal("IntersectionObserver", MockIO);
+
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      const { container, rerender, unmount } = render(
+        <CurledBrushbuddyRig
+          fallbackSrc={curatedArt.brushbuddyCurled}
+          alt="Свернувшийся кисточник"
+          width={699}
+          height={565}
+          isHovered={false}
+          tapCount={0}
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={true}
+          prefersReducedMotion={false}
+          onRigStateChange={onRig}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(onRig).toHaveBeenCalledWith(true);
+      });
+      const root = container.querySelector('[data-rig-active="true"]') as HTMLElement;
+      expect(root).toBeInTheDocument();
+      expect(root).toHaveAttribute("data-rig-loop", "running");
+      expect(root).toHaveAttribute("data-awake", "false");
+
+      // Click wakes curled Brushbuddy up and paints clipped awake eye patch
+      rerender(
+        <CurledBrushbuddyRig
+          fallbackSrc={curatedArt.brushbuddyCurled}
+          alt="Свернувшийся кисточник"
+          width={699}
+          height={565}
+          isHovered={true}
+          tapCount={1}
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={true}
+          prefersReducedMotion={false}
+          onRigStateChange={onRig}
+        />,
+      );
+      act(() => {
+        for (let t = 16; t <= 160; t += 32) {
+          const cb = rafCallbacks.shift();
+          cb?.(t);
+        }
+      });
+      expect(root).toHaveAttribute("data-awake", "true");
+      expect(mockCtx.clip).toHaveBeenCalled();
+
+      // IO offscreen & document.hidden pause/resume
+      act(() => {
+        ioCallback?.(
+          [{ isIntersecting: false } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+      });
+      expect(root).toHaveAttribute("data-rig-loop", "paused");
+      act(() => {
+        ioCallback?.(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+      });
+      expect(root).toHaveAttribute("data-rig-loop", "running");
+
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      fireEvent(document, new Event("visibilitychange"));
+      expect(root).toHaveAttribute("data-rig-loop", "paused");
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      fireEvent(document, new Event("visibilitychange"));
+      expect(root).toHaveAttribute("data-rig-loop", "running");
+
+      unmount();
+      expect(cancelRafSpy).toHaveBeenCalled();
+      expect(rafSpy).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      getContextSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+      vi.stubGlobal("Image", OriginalImage);
+      vi.stubGlobal("IntersectionObserver", OriginalIO);
+    }
+  });
+
+  it("gates ScrollFollowerBrushbuddy on entered & hasProjects, navigates via scroll-spy lock, and supports reduced motion", () => {
+    const emptyConfig: ProfileConfig = { ...profile, projects: [] };
+    const noProj = render(<App config={emptyConfig} />);
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(screen.queryByTestId("scroll-follower-brushbuddy")).not.toBeInTheDocument();
+    noProj.unmount();
+
+    render(<App />);
+    const followerBefore = screen.getByTestId("scroll-follower-brushbuddy");
+    expect(followerBefore).toHaveAttribute("data-visible", "false");
+    const btnBefore = within(followerBefore).getByRole("button", { hidden: true });
+    expect(btnBefore).toBeDisabled();
+
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(followerBefore).toHaveAttribute("data-visible", "true");
+    const btnAfter = within(followerBefore).getByRole("button");
+    expect(btnAfter).not.toBeDisabled();
+
+    // Clicking in Hero scrolls to #projects and updates active nav pill cleanly
+    fireEvent.click(btnAfter);
+    const nav = screen.getByRole("navigation", { name: /Навигация по разделам/i });
+    expect(within(nav).getByRole("link", { name: profile.navigation.projectsLabel })).toHaveAttribute(
+      "aria-current",
+      "location",
+    );
+
+    // Clicking while in Projects navigates back to #profile
+    fireEvent.click(btnAfter);
+    expect(within(nav).getByRole("link", { name: profile.navigation.profileLabel })).toHaveAttribute(
+      "aria-current",
+      "location",
+    );
+  });
+
+  it("runs ScrollFollowerBrushbuddy Canvas2D loop only when entered on xl+ desktop and omits canvas under reduced motion", async () => {
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const onNav = vi.fn();
+    const companion = profile.scrollCompanion!;
+
+    const mockCtx = createMockCanvas2dContext();
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
+      );
+    const OriginalImage = globalThis.Image;
+    vi.stubGlobal("Image", makeMockRigImageClass(860, 624));
+
+    const origMatchMedia = window.matchMedia;
+    let wideMatches = true;
+    let reducedMatches = false;
+    const listeners = new Map<string, Set<(e: MediaQueryListEvent) => void>>();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        get matches() {
+          if (query === "(min-width: 1280px)") return wideMatches;
+          if (query === "(prefers-reduced-motion: reduce)") return reducedMatches;
+          return false;
+        },
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: (_t: string, cb: (e: MediaQueryListEvent) => void) => {
+          if (!listeners.has(query)) listeners.set(query, new Set());
+          listeners.get(query)?.add(cb);
+        },
+        removeEventListener: (_t: string, cb: (e: MediaQueryListEvent) => void) => {
+          listeners.get(query)?.delete(cb);
+        },
+        dispatchEvent: () => false,
+      }),
+    });
+
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      const { container, rerender, unmount } = render(
+        <ScrollFollowerBrushbuddy
+          companion={companion}
+          entered={false}
+          hasProjects={true}
+          activeSection="profile"
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={true}
+          onNavigate={onNav}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('[data-rig-active="true"]')).toBeInTheDocument();
+      });
+      const rigEl = container.querySelector('[data-rig-active="true"]') as HTMLElement;
+      expect(rigEl).toHaveAttribute("data-rig-loop", "paused");
+
+      rerender(
+        <ScrollFollowerBrushbuddy
+          companion={companion}
+          entered={true}
+          hasProjects={true}
+          activeSection="profile"
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={true}
+          onNavigate={onNav}
+        />,
+      );
+      expect(rigEl).toHaveAttribute("data-rig-loop", "running");
+      expect(rafSpy).toHaveBeenCalled();
+
+      // Narrow screen (<1280px) pauses Canvas2D loop
+      act(() => {
+        wideMatches = false;
+        listeners.get("(min-width: 1280px)")?.forEach((cb) =>
+          cb({ matches: false, media: "(min-width: 1280px)" } as MediaQueryListEvent),
+        );
+      });
+      expect(rigEl).toHaveAttribute("data-rig-loop", "paused");
+
+      // Reduced motion removes canvas completely
+      act(() => {
+        reducedMatches = true;
+        listeners.get("(prefers-reduced-motion: reduce)")?.forEach((cb) =>
+          cb({ matches: true, media: "(prefers-reduced-motion: reduce)" } as MediaQueryListEvent),
+        );
+      });
+      expect(container.querySelector("canvas")).not.toBeInTheDocument();
+
+      unmount();
+      expect(cancelRafSpy).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+      getContextSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+      vi.stubGlobal("Image", OriginalImage);
     }
   });
 });

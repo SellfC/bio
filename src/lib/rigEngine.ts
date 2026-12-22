@@ -33,6 +33,7 @@ export interface RigManifest {
   eyeBoxes?: {
     white?: RigEyeBox | null;
     black?: RigEyeBox | null;
+    primary?: RigEyeBox | null;
   };
   bones: RigBoneDef[];
 }
@@ -250,6 +251,8 @@ export interface DrawRigOptions {
   sortedBones: RigBoneDef[];
   byIdCache?: Record<string, RigBoneDef>;
   computedCache?: Record<string, boolean>;
+  /** Optional fractional padding on each canvas edge so swinging limbs never clip */
+  insetPad?: number;
   extraOverlays?: Array<{
     imageId: string;
     boneId: string;
@@ -283,10 +286,16 @@ export function drawRigHierarchy({
   sortedBones,
   byIdCache,
   computedCache,
+  insetPad,
   extraOverlays,
 }: DrawRigOptions): void {
   const w = canvasWidth;
   const h = canvasHeight;
+  const pad = insetPad ?? 0;
+  const padX = w * pad;
+  const padY = h * pad;
+  const innerW = Math.max(1, w - 2 * padX);
+  const innerH = Math.max(1, h - 2 * padY);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
@@ -328,11 +337,11 @@ export function drawRigHierarchy({
 
     const tr = transforms[boneId];
     const piv = resolvePivot(bone, debug);
-    const px = piv.pivotX * w;
-    const py = piv.pivotY * h;
+    const px = piv.pivotX * innerW;
+    const py = piv.pivotY * innerH;
     const rot = tr ? tr.rotRad : 0;
-    const tx = tr ? tr.tx * w : 0;
-    const ty = tr ? tr.ty * h : 0;
+    const tx = tr ? tr.tx * innerW : 0;
+    const ty = tr ? tr.ty * innerH : 0;
     const sx = tr ? tr.scaleX : 1;
     const sy = tr ? tr.scaleY : 1;
 
@@ -368,19 +377,19 @@ export function drawRigHierarchy({
     if (!img || !img.complete || img.naturalWidth === 0) continue;
 
     const mat = computeWorld(bone.id);
-    ctx.setTransform(mat[0], mat[1], mat[2], mat[3], mat[4], mat[5]);
+    ctx.setTransform(mat[0], mat[1], mat[2], mat[3], mat[4] + padX, mat[5] + padY);
     ctx.globalAlpha = opacity;
 
     if (tr?.clipRect) {
       const cr = tr.clipRect;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(cr.x * w, cr.y * h, cr.w * w, cr.h * h);
+      ctx.rect(cr.x * innerW, cr.y * innerH, cr.w * innerW, cr.h * innerH);
       ctx.clip();
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.drawImage(img, 0, 0, innerW, innerH);
       ctx.restore();
     } else {
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.drawImage(img, 0, 0, innerW, innerH);
     }
   }
 
@@ -392,13 +401,18 @@ export function drawRigHierarchy({
       const img = images[ov.imageId];
       if (!img || !img.complete || img.naturalWidth === 0) continue;
       const mat = computeWorld(ov.boneId);
-      ctx.setTransform(mat[0], mat[1], mat[2], mat[3], mat[4], mat[5]);
+      ctx.setTransform(mat[0], mat[1], mat[2], mat[3], mat[4] + padX, mat[5] + padY);
       ctx.globalAlpha = ov.opacity;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(ov.clipRect.x * w, ov.clipRect.y * h, ov.clipRect.w * w, ov.clipRect.h * h);
+      ctx.rect(
+        ov.clipRect.x * innerW,
+        ov.clipRect.y * innerH,
+        ov.clipRect.w * innerW,
+        ov.clipRect.h * innerH,
+      );
       ctx.clip();
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.drawImage(img, 0, 0, innerW, innerH);
       ctx.restore();
     }
   }
@@ -412,10 +426,10 @@ export function drawRigHierarchy({
       const bone = sortedBones[i];
       const mat = computeWorld(bone.id);
       const piv = resolvePivot(bone, debug);
-      const lx = piv.pivotX * w;
-      const ly = piv.pivotY * h;
-      const wx = mat[0] * lx + mat[2] * ly + mat[4];
-      const wy = mat[1] * lx + mat[3] * ly + mat[5];
+      const lx = piv.pivotX * innerW;
+      const ly = piv.pivotY * innerH;
+      const wx = mat[0] * lx + mat[2] * ly + mat[4] + padX;
+      const wy = mat[1] * lx + mat[3] * ly + mat[5] + padY;
       const isSelected = debug.selectedBoneId === bone.id;
 
       ctx.strokeStyle = isSelected ? "rgba(255, 224, 96, 0.95)" : "rgba(0, 240, 255, 0.85)";

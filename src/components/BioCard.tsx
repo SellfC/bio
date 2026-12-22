@@ -382,7 +382,7 @@ export function BioCard({
             }
           : undefined
       }
-      className="relative z-20 w-full max-w-[440px] md:max-w-[468px] lg:max-w-[520px]"
+      className="relative z-20 w-full max-w-[440px] md:-mt-4 md:max-w-[468px] lg:-mt-6 lg:max-w-[520px]"
     >
       {/* Perched Brushbuddies physically attached to the tilting 3D card stage */}
       {profile.companionArt ? (

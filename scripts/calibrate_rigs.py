@@ -32,6 +32,8 @@ RIG_OUT = ROOT / "src" / "assets" / "rigs"
 
 OLRUGGIO_SRC = ROOT / "src" / "assets" / "character-full.png"
 BRUSHBUDDIES_SRC = ROOT / "src" / "assets" / "brushbuddies.png"
+CURLED_SRC = ROOT / "src" / "assets" / "art" / "brushbuddy-curled.png"
+FOLLOWER_SRC = ROOT / "src" / "assets" / "art" / "brushbuddy-anime.png"
 
 SLATE_BG = (126, 134, 148)  # #7E8694 neutral mid-slate separating black ink & white cloth
 OBSIDIAN_BG = (5, 3, 10)    # #05030A site background
@@ -1243,22 +1245,322 @@ def calibrate_brushbuddies() -> None:
     )
 
 
+def prepare_single_native(src_path: Path, work_dir: Path, opaque_bg: tuple[int, int, int]) -> None:
+    """Save native-resolution RGBA master + opaque RGB copy for diff-cut eye patches."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    orig = load_rgba(src_path)
+    save_rgba(orig, work_dir / "master.png")
+    save_rgb(composite_on_color(orig, opaque_bg), work_dir / "master_opaque.png")
+    h, w = orig.shape[:2]
+    meta = {
+        "orig_w": w,
+        "orig_h": h,
+        "master_w": w,
+        "master_h": h,
+        "pad_left": 0,
+        "pad_top": 0,
+        "pad_w": w,
+        "pad_h": h,
+    }
+    (work_dir / "crop_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    print(f"[prepare:{work_dir.name}] native {w}x{h} master saved")
+
+
+def extract_single_eye_patch(
+    edit_rgb: np.ndarray,
+    ref_opaque: np.ndarray,
+    parent_rgba: np.ndarray,
+    search_bounds: tuple[int, int, int, int],
+    diff_thresh: float = 18.0,
+) -> tuple[np.ndarray, dict[str, int] | None]:
+    """Extract a clean feathered RGBA eye overlay strictly inside `search_bounds` & `parent_rgba`."""
+    h, w = ref_opaque.shape[:2]
+    x0, y0, x1, y1 = search_bounds
+    diff = np.abs(edit_rgb.astype(np.float32) - ref_opaque.astype(np.float32)).max(axis=2)
+    zone = np.zeros((h, w), dtype=bool)
+    zone[y0:y1, x0:x1] = True
+    zone &= (parent_rgba[..., 3] > 180)
+    changed = zone & (diff > diff_thresh)
+    if int(changed.sum()) < 20:
+        changed = zone & (diff > 10.0)
+    closed = cv2.morphologyEx(
+        changed.astype(np.uint8),
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
+    )
+    dil = cv2.dilate(closed, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    pmask = (dil > 0) & zone
+    soft = cv2.GaussianBlur(pmask.astype(np.float32), (0, 0), sigmaX=1.6, sigmaY=1.6)
+    soft = np.where(zone, np.clip(soft * 1.25, 0.0, 1.0), 0.0)
+    soft[soft < 0.03] = 0.0
+    out = np.dstack([
+        edit_rgb,
+        np.clip(np.round(soft * 255.0), 0, 255).astype(np.uint8),
+    ])
+    ys, xs = np.where(soft > 0.08)
+    box = None
+    if len(xs) > 0:
+        box = {
+            "x0": max(0, int(xs.min()) - 4),
+            "y0": max(0, int(ys.min()) - 4),
+            "x1": min(w, int(xs.max()) + 4),
+            "y1": min(h, int(ys.max()) + 4),
+        }
+    return out, box
+
+
+def calibrate_curled() -> None:
+    work_dir = RIG_WORK / "brushbuddy-curled"
+    raw_dir = work_dir / "raw"
+    out_dir = RIG_OUT / "brushbuddy-curled"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    orig_rgba = load_rgba(CURLED_SRC)
+    master_opaque = np.array(Image.open(work_dir / "master_opaque.png").convert("RGB"), dtype=np.uint8)
+    oh, ow = orig_rgba.shape[:2]
+
+    final_layers: dict[str, np.ndarray] = {}
+    total_bytes = 0
+    for name in ("01_tail", "02_body", "03_head"):
+        raw = load_rgba(raw_dir / f"{name}.png")
+        cleaned = clean_stray_alpha_and_halo(raw)
+        final_layers[name] = cleaned
+        b = save_webp(cleaned, out_dir / f"{name}.webp", quality=92)
+        total_bytes += b
+        print(f"  -> curled/{name}.webp: {b/1024:.1f} KB")
+
+    with Image.open(raw_dir / "04_eyes_awake_opaque.png") as e_img:
+        e_rgb = np.array(e_img.convert("RGB"), dtype=np.uint8)
+    eyes_rgba, eye_box_px = extract_single_eye_patch(
+        e_rgb,
+        master_opaque,
+        final_layers["03_head"],
+        (64, 192, 168, 280),
+        diff_thresh=20.0,
+    )
+    final_layers["04_eyes_awake"] = eyes_rgba
+    b_eye = save_webp(eyes_rgba, out_dir / "04_eyes_awake.webp", quality=92)
+    total_bytes += b_eye
+    print(f"  -> curled/04_eyes_awake.webp: {b_eye/1024:.1f} KB (box={eye_box_px})")
+
+    lp = json.loads((work_dir / "local_pivots.json").read_text(encoding="utf-8"))
+    primary_box = None
+    if eye_box_px:
+        primary_box = {
+            "x": round(eye_box_px["x0"] / ow, 4),
+            "y": round(eye_box_px["y0"] / oh, 4),
+            "w": round((eye_box_px["x1"] - eye_box_px["x0"]) / ow, 4),
+            "h": round((eye_box_px["y1"] - eye_box_px["y0"]) / oh, 4),
+        }
+
+    rig_manifest: dict[str, Any] = {
+        "id": "brushbuddy-curled",
+        "width": ow,
+        "height": oh,
+        "eyeBoxes": {"primary": primary_box},
+        "bones": [
+            {
+                "id": "01_tail",
+                "label": "Хвост-кисточка",
+                "parent": "02_body",
+                "zIndex": 10,
+                "pivotX": float(lp["01_tail"][0]),
+                "pivotY": float(lp["01_tail"][1]),
+                "minDeg": -16,
+                "maxDeg": 16,
+                "parallax": -0.3,
+            },
+            {
+                "id": "02_body",
+                "label": "Тело",
+                "parent": None,
+                "zIndex": 20,
+                "pivotX": float(lp["02_body"][0]),
+                "pivotY": float(lp["02_body"][1]),
+                "minDeg": -8,
+                "maxDeg": 8,
+                "parallax": 0.4,
+            },
+            {
+                "id": "03_head",
+                "label": "Голова",
+                "parent": "02_body",
+                "zIndex": 30,
+                "pivotX": float(lp["03_head"][0]),
+                "pivotY": float(lp["03_head"][1]),
+                "minDeg": -10,
+                "maxDeg": 10,
+                "parallax": 0.8,
+            },
+        ],
+    }
+    (out_dir / "rig.json").write_text(json.dumps(rig_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (out_dir / "index.ts").write_text(
+        'import tailLayer from "./01_tail.webp";\n'
+        'import bodyLayer from "./02_body.webp";\n'
+        'import headLayer from "./03_head.webp";\n'
+        'import eyesAwakeLayer from "./04_eyes_awake.webp";\n'
+        'import manifestJson from "./rig.json";\n'
+        'import type { RigManifest } from "../../../lib/rigEngine";\n\n'
+        'export const curledBrushbuddyRigManifest = manifestJson as RigManifest;\n\n'
+        'export const curledBrushbuddyRigLayers: Record<string, string> = {\n'
+        '  "01_tail": tailLayer,\n'
+        '  "02_body": bodyLayer,\n'
+        '  "03_head": headLayer,\n'
+        '  "04_eyes_awake": eyesAwakeLayer,\n'
+        '};\n',
+        encoding="utf-8",
+    )
+    print(f"[brushbuddy-curled] total WebP size: {total_bytes/1024:.1f} KB")
+
+    render_qa_sheets(
+        "brushbuddy-curled",
+        orig_rgba,
+        final_layers,
+        ["01_tail", "02_body", "03_head", "04_eyes_awake"],
+        "04_eyes_awake",
+        rig_manifest,
+        stress_rotations={"01_tail": 14.0, "03_head": -8.0, "02_body": 4.0},
+        out_dir=work_dir,
+    )
+
+
+def calibrate_follower() -> None:
+    work_dir = RIG_WORK / "brushbuddy-follower"
+    raw_dir = work_dir / "raw"
+    out_dir = RIG_OUT / "brushbuddy-follower"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    orig_rgba = load_rgba(FOLLOWER_SRC)
+    master_opaque = np.array(Image.open(work_dir / "master_opaque.png").convert("RGB"), dtype=np.uint8)
+    oh, ow = orig_rgba.shape[:2]
+
+    final_layers: dict[str, np.ndarray] = {}
+    total_bytes = 0
+    for name in ("01_body", "02_tail"):
+        raw = load_rgba(raw_dir / f"{name}.png")
+        cleaned = clean_stray_alpha_and_halo(raw)
+        final_layers[name] = cleaned
+        b = save_webp(cleaned, out_dir / f"{name}.webp", quality=92)
+        total_bytes += b
+        print(f"  -> follower/{name}.webp: {b/1024:.1f} KB")
+
+    with Image.open(raw_dir / "03_eyes_blink_opaque.png") as e_img:
+        e_rgb = np.array(e_img.convert("RGB"), dtype=np.uint8)
+    eyes_rgba, eye_box_px = extract_single_eye_patch(
+        e_rgb,
+        master_opaque,
+        final_layers["01_body"],
+        (332, 84, 514, 166),
+        diff_thresh=10.0,
+    )
+    final_layers["03_eyes_blink"] = eyes_rgba
+    b_eye = save_webp(eyes_rgba, out_dir / "03_eyes_blink.webp", quality=92)
+    total_bytes += b_eye
+    print(f"  -> follower/03_eyes_blink.webp: {b_eye/1024:.1f} KB (box={eye_box_px})")
+
+    lp = json.loads((work_dir / "local_pivots.json").read_text(encoding="utf-8"))
+    primary_box = None
+    if eye_box_px:
+        primary_box = {
+            "x": round(eye_box_px["x0"] / ow, 4),
+            "y": round(eye_box_px["y0"] / oh, 4),
+            "w": round((eye_box_px["x1"] - eye_box_px["x0"]) / ow, 4),
+            "h": round((eye_box_px["y1"] - eye_box_px["y0"]) / oh, 4),
+        }
+
+    rig_manifest: dict[str, Any] = {
+        "id": "brushbuddy-follower",
+        "width": ow,
+        "height": oh,
+        "eyeBoxes": {"primary": primary_box},
+        "bones": [
+            {
+                "id": "01_body",
+                "label": "Голова и тело",
+                "parent": None,
+                "zIndex": 10,
+                "pivotX": float(lp["01_body"][0]),
+                "pivotY": float(lp["01_body"][1]),
+                "minDeg": -10,
+                "maxDeg": 10,
+                "parallax": 0.6,
+            },
+            {
+                "id": "02_tail",
+                "label": "Хвост-кисточка",
+                "parent": "01_body",
+                "zIndex": 20,
+                "pivotX": float(lp["02_tail"][0]),
+                "pivotY": float(lp["02_tail"][1]),
+                "minDeg": -18,
+                "maxDeg": 18,
+                "parallax": -0.35,
+            },
+        ],
+    }
+    (out_dir / "rig.json").write_text(json.dumps(rig_manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    (out_dir / "index.ts").write_text(
+        'import bodyLayer from "./01_body.webp";\n'
+        'import tailLayer from "./02_tail.webp";\n'
+        'import eyesBlinkLayer from "./03_eyes_blink.webp";\n'
+        'import manifestJson from "./rig.json";\n'
+        'import type { RigManifest } from "../../../lib/rigEngine";\n\n'
+        'export const followerBrushbuddyRigManifest = manifestJson as RigManifest;\n\n'
+        'export const followerBrushbuddyRigLayers: Record<string, string> = {\n'
+        '  "01_body": bodyLayer,\n'
+        '  "02_tail": tailLayer,\n'
+        '  "03_eyes_blink": eyesBlinkLayer,\n'
+        '};\n',
+        encoding="utf-8",
+    )
+    print(f"[brushbuddy-follower] total WebP size: {total_bytes/1024:.1f} KB")
+
+    render_qa_sheets(
+        "brushbuddy-follower",
+        orig_rgba,
+        final_layers,
+        ["01_body", "02_tail", "03_eyes_blink"],
+        "03_eyes_blink",
+        rig_manifest,
+        stress_rotations={"02_tail": -14.0, "01_body": 6.0},
+        out_dir=work_dir,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("prepare")
+    prep = sub.add_parser("prepare")
+    prep.add_argument(
+        "--target",
+        choices=["olruggio", "brushbuddies", "curled", "follower", "all"],
+        default="all",
+    )
     cal = sub.add_parser("calibrate")
-    cal.add_argument("--target", choices=["olruggio", "brushbuddies", "all"], default="all")
+    cal.add_argument(
+        "--target",
+        choices=["olruggio", "brushbuddies", "curled", "follower", "all"],
+        default="all",
+    )
     args = parser.parse_args()
 
     if args.cmd == "prepare":
-        prepare_olruggio()
-        prepare_brushbuddies()
+        if args.target in ("olruggio", "all"):
+            prepare_olruggio()
+        if args.target in ("brushbuddies", "all"):
+            prepare_brushbuddies()
+        if args.target in ("curled", "all"):
+            prepare_single_native(CURLED_SRC, RIG_WORK / "brushbuddy-curled", (255, 255, 255))
+        if args.target in ("follower", "all"):
+            prepare_single_native(FOLLOWER_SRC, RIG_WORK / "brushbuddy-follower", (250, 243, 230))
     elif args.cmd == "calibrate":
         if args.target in ("olruggio", "all"):
             calibrate_olruggio()
         if args.target in ("brushbuddies", "all"):
             calibrate_brushbuddies()
+        if args.target in ("curled", "all"):
+            calibrate_curled()
+        if args.target in ("follower", "all"):
+            calibrate_follower()
 
 
 if __name__ == "__main__":

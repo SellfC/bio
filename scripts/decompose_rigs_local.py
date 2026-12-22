@@ -70,6 +70,12 @@ def dilate_mask(mask: np.ndarray, px: int) -> np.ndarray:
     return cv2.dilate(mask.astype(np.uint8), kernel) > 0
 
 
+def erode_mask(mask: np.ndarray, px: int) -> np.ndarray:
+    k = max(3, px * 2 + 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    return cv2.erode(mask.astype(np.uint8), kernel) > 0
+
+
 def shift_mask(mask: np.ndarray, dx: int, dy: int) -> np.ndarray:
     h, w = mask.shape
     mat = np.float32([[1.0, 0.0, dx], [0.0, 1.0, dy]])
@@ -712,14 +718,279 @@ def decompose_brushbuddies() -> None:
     print("[decompose:brushbuddies] refined 5 pixel-locked layers (textured fur blink & overlap)")
 
 
+# ---------------------------------------------------------------------------
+# Curled Brushbuddy local decomposition (4 pixel-locked monochrome layers)
+# ---------------------------------------------------------------------------
+def decompose_curled() -> None:
+    work_dir = RIG_WORK / "brushbuddy-curled"
+    raw_dir = work_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+
+    master = load_rgba(work_dir / "master.png")  # 699x565 RGBA (native)
+    master_opaque = load_rgb(work_dir / "master_opaque.png")  # 699x565 RGB on #FFFFFF
+    h, w = master.shape[:2]
+    fg = master[..., 3] > 20
+    eroded_fg = erode_mask(fg, 5)
+    gray = 0.299 * master[..., 0] + 0.587 * master[..., 1] + 0.114 * master[..., 2]
+
+    # Exact tail-body rump waist sits around x=335..445, y=355..510
+    tail_poly = [
+        [455, 0], [699, 0], [699, 505], [478, 505],
+        [436, 488], [392, 466], [362, 434], [358, 392],
+        [378, 345], [412, 290], [435, 190],
+    ]
+    tail_keep = poly_mask(h, w, tail_poly) & fg
+    # Rounded pure-white fur backing tucked left/down into the rump strictly inside eroded_fg
+    tail_root = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(tail_root.view(np.uint8), (386, 424), (58, 52), -20, 0, 360, 1, -1)
+    tail_rgba = apply_solid_backing(
+        master,
+        keep_mask=tail_keep,
+        extend_mask=tail_root & eroded_fg,
+        backing_rgb=(255, 255, 255),
+        grain_seed=801,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(tail_rgba, raw_dir / "01_tail.png")
+
+    # Head dome strictly excluding the two raised front paws on the far left (x < 46)
+    head_poly = [
+        [52, 185], [134, 185], [174, 214], [182, 266], [176, 304],
+        [152, 316], [116, 306], [76, 296], [48, 282], [44, 232],
+    ]
+    head_keep = poly_mask(h, w, head_poly) & fg
+    # Subtle pure-white neck tuck downward behind the chin ruff (strictly inside eroded_fg)
+    head_neck = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(head_neck.view(np.uint8), (118, 304), (52, 26), 14, 0, 360, 1, -1)
+    head_rgba = apply_solid_backing(
+        master,
+        keep_mask=head_keep,
+        extend_mask=head_neck & eroded_fg,
+        backing_rgb=(255, 255, 255),
+        grain_seed=803,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(head_rgba, raw_dir / "03_head.png")
+
+    # Body: curled torso + hind paws + intact raised front paws on the left (x <= 48)
+    body_keep = fg & (~tail_keep) & (~head_keep)
+    # Re-include the extreme left front paw strip & outer upper-left claw silhouette cleanly
+    left_paws = poly_mask(h, w, [[0, 175], [52, 175], [52, 300], [0, 300]]) & fg
+    body_keep = body_keep | left_paws
+    # Generous rounded pure-white backing tucked behind BOTH chin ruff AND upper-right neck/back of head
+    # strictly inside eroded_fg so white fur never halos past black outlines in rest pose
+    chin_backing = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(chin_backing.view(np.uint8), (120, 270), (56, 48), 12, 0, 360, 1, -1)
+    back_neck_backing = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(back_neck_backing.view(np.uint8), (144, 274), (32, 44), -12, 0, 360, 1, -1)
+    rump_backing = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(rump_backing.view(np.uint8), (408, 416), (56, 50), -18, 0, 360, 1, -1)
+    body_rgba = apply_solid_backing(
+        master,
+        keep_mask=body_keep,
+        extend_mask=(chin_backing | back_neck_backing | rump_backing) & eroded_fg,
+        backing_rgb=(255, 255, 255),
+        grain_seed=802,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(body_rgba, raw_dir / "02_body.png")
+
+    # Awake eyes patch: erase ONLY the two isolated closed-eye ink dashes (cc#2 & cc#4)
+    # and draw cute solid #000000 ovals matching kamome manga ink weight
+    awake_rgb = master_opaque.copy().astype(np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    dark_sub = (gray < 100) & (master[..., 3] > 128)
+
+    eye_specs = [
+        # (search_x0, search_y0, search_x1, search_y1, fallback_cx, fallback_cy, rx, ry)
+        (72, 200, 114, 236, 92.9, 217.2, 10.0, 11.8),
+        (118, 230, 158, 270, 137.2, 248.6, 10.5, 12.2),
+    ]
+    tilt_rad = np.deg2rad(35.0)
+    ca, sa = float(np.cos(tilt_rad)), float(np.sin(tilt_rad))
+
+    for x0, y0, x1, y1, fcx, fcy, rx, ry in eye_specs:
+        roi = dark_sub[y0:y1, x0:x1].astype(np.uint8)
+        num, labels, stats, centroids = cv2.connectedComponentsWithStats(roi, connectivity=8)
+        best_lbl = -1
+        best_dist = 1e9
+        for i in range(1, num):
+            area = int(stats[i, cv2.CC_STAT_AREA])
+            bw = int(stats[i, cv2.CC_STAT_WIDTH])
+            bh = int(stats[i, cv2.CC_STAT_HEIGHT])
+            if area < 40 or bw > 36 or bh > 36:
+                continue
+            cx_i = x0 + float(centroids[i, 0])
+            cy_i = y0 + float(centroids[i, 1])
+            d = float(np.hypot(cx_i - fcx, cy_i - fcy))
+            if d < best_dist:
+                best_dist = d
+                best_lbl = i
+        if best_lbl > 0:
+            dash_mask = np.zeros((h, w), dtype=np.uint8)
+            dash_mask[y0:y1, x0:x1] = (labels == best_lbl).astype(np.uint8)
+            dash_dil = cv2.dilate(
+                dash_mask,
+                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
+            )
+            erase_a = cv2.GaussianBlur(dash_dil.astype(np.float32), (0, 0), sigmaX=1.0, sigmaY=1.0)
+            erase_a = np.clip(erase_a * 1.2, 0.0, 1.0)[..., None]
+            awake_rgb = awake_rgb * (1.0 - erase_a) + 255.0 * erase_a
+            ecx = x0 + float(centroids[best_lbl, 0])
+            ecy = y0 + float(centroids[best_lbl, 1])
+        else:
+            ecx, ecy = fcx, fcy
+
+        dx = xx - ecx
+        dy = yy - ecy
+        u = dx * ca + dy * sa
+        v = -dx * sa + dy * ca
+        ell = np.sqrt((u / rx) ** 2 + (v / ry) ** 2)
+        dot_a = np.clip((1.0 - ell) / 0.14, 0.0, 1.0)
+        dot_a = dot_a * dot_a * (3.0 - 2.0 * dot_a)
+        ink = np.array([6.0, 5.0, 8.0], dtype=np.float32)[None, None, :]
+        awake_rgb = awake_rgb * (1.0 - dot_a[..., None]) + ink * dot_a[..., None]
+
+        # Tiny upper-left crisp ink-white glint dot (subtle life without breaking monochrome manga look)
+        glint_ell = np.sqrt(((u + rx * 0.24) / 2.2) ** 2 + ((v + ry * 0.26) / 2.2) ** 2)
+        glint_a = np.clip((1.0 - glint_ell) / 0.35, 0.0, 1.0)[..., None]
+        awake_rgb = awake_rgb * (1.0 - glint_a) + 255.0 * glint_a
+
+    save_rgb(np.clip(np.round(awake_rgb), 0, 255).astype(np.uint8), raw_dir / "04_eyes_awake_opaque.png")
+
+    pivots = {
+        "01_tail": [round(368 / w, 4), round(422 / h, 4)],
+        "02_body": [round(252 / w, 4), round(522 / h, 4)],
+        "03_head": [round(112 / w, 4), round(292 / h, 4)],
+        "04_eyes_awake": [round(115 / w, 4), round(233 / h, 4)],
+    }
+    (work_dir / "local_pivots.json").write_text(json.dumps(pivots, indent=2), encoding="utf-8")
+    print("[decompose:curled] built 4 pixel-locked monochrome layers (tail, body, head, awake eyes)")
+
+
+# ---------------------------------------------------------------------------
+# Scroll-follower anime Brushbuddy local decomposition (3 pixel-locked layers)
+# ---------------------------------------------------------------------------
+def decompose_follower() -> None:
+    work_dir = RIG_WORK / "brushbuddy-follower"
+    raw_dir = work_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+
+    master = load_rgba(work_dir / "master.png")  # 860x624 RGBA (native)
+    master_opaque = load_rgb(work_dir / "master_opaque.png")  # 860x624 RGB
+    h, w = master.shape[:2]
+    fg = master[..., 3] > 20
+    gray = 0.299 * master[..., 0] + 0.587 * master[..., 1] + 0.114 * master[..., 2]
+
+    # Exact foreground coiled-tail upper seam separating tail (z=20) from belly (z=10)
+    tail_seam_pts = [
+        [0, 175], [305, 175], [305, 396],
+        [340, 403], [380, 404], [420, 405], [460, 404],
+        [500, 402], [540, 398], [580, 386], [620, 359],
+        [642, 331], [635, 270], [586, 232], [586, 185],
+        [860, 185], [860, 624], [0, 624],
+    ]
+    tail_keep = poly_mask(h, w, tail_seam_pts) & fg
+    # Body (head + upright torso behind the foreground coiled tail)
+    body_keep = fg & (~tail_keep)
+
+    # Warm cream fur tone sampled directly from face/belly (250, 243, 230)
+    cream = (250, 243, 230)
+    eroded_fg = erode_mask(fg, 4)
+    xx_grid = np.arange(w)[None, :]
+
+    # All joint-overlap backing lives EXCLUSIVELY on `01_body` (z=10, BEHIND `02_tail` z=20)
+    # strictly inside `eroded_fg` and torso columns so zero fake ovals or flat bars ever show!
+    body_down_ell = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(body_down_ell.view(np.uint8), (495, 396), (115, 58), -4, 0, 360, 1, -1)
+    body_down_ell &= (xx_grid >= 368) & eroded_fg
+    body_rump_back = np.zeros((h, w), dtype=bool)
+    cv2.ellipse(body_rump_back.view(np.uint8), (612, 310), (68, 92), -24, 0, 360, 1, -1)
+    body_rump_back &= eroded_fg
+    body_rgba = apply_solid_backing(
+        master,
+        keep_mask=body_keep,
+        extend_mask=body_down_ell | body_rump_back,
+        backing_rgb=cream,
+        grain_seed=901,
+        grain_amp=0.6,
+        edge_feather=1.2,
+    )
+    save_rgba(body_rgba, raw_dir / "01_body.png")
+
+    # Foreground coiled tail (`z=20`): strictly crisp `tail_keep` with ZERO protruding oval over `01_body`!
+    empty_ext = np.zeros((h, w), dtype=bool)
+    tail_rgba = apply_solid_backing(
+        master,
+        keep_mask=tail_keep,
+        extend_mask=empty_ext,
+        backing_rgb=cream,
+        grain_seed=902,
+        grain_amp=0.6,
+        edge_feather=1.0,
+    )
+    save_rgba(tail_rgba, raw_dir / "02_tail.png")
+
+    # Closed-eye blink patch: generously cover the ENTIRE circular eye outline (r~29px)
+    # with exact sampled warm cream (250, 243, 230), then draw symmetrical calm #2A2421 closed-eyelid arcs
+    blink_rgb = master_opaque.copy().astype(np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    cream_arr = np.array(cream, dtype=np.float32)[None, None, :]
+    ink_arr = np.array([42.0, 36.0, 33.0], dtype=np.float32)[None, None, :]
+
+    for cx, cy, rx, ry in (
+        (371.0, 127.0, 40.5, 40.5),
+        (473.2, 123.5, 38.5, 38.5),
+    ):
+        dist_e = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
+        erase_a = np.clip((1.0 - dist_e) / 0.16, 0.0, 1.0)
+        erase_a = erase_a * erase_a * (3.0 - 2.0 * erase_a)
+        blink_rgb = blink_rgb * (1.0 - erase_a[..., None]) + cream_arr * erase_a[..., None]
+
+        # Symmetrical gentle downward-relaxed closed-eye arc (~3px ink matching anime lineweight)
+        dx = xx - cx
+        span = 24.0
+        t = np.clip(dx / span, -1.2, 1.2)
+        in_span = np.abs(dx) <= (span * 1.05)
+        y_arc = cy + 6.0 * (1.0 - t * t) - 1.0
+        d_arc = np.abs(yy - y_arc)
+        taper = np.clip(1.0 - np.abs(t) ** 2.4, 0.0, 1.0)
+        half_w = 1.15 + 1.15 * taper
+        arc_a = np.clip((half_w + 0.85 - d_arc) / 1.15, 0.0, 1.0) * in_span.astype(np.float32)
+        blink_rgb = blink_rgb * (1.0 - arc_a[..., None]) + ink_arr * arc_a[..., None]
+
+    # Subtle hint check avoids unused-var warning
+    _ = gray
+    save_rgb(np.clip(np.round(blink_rgb), 0, 255).astype(np.uint8), raw_dir / "03_eyes_blink_opaque.png")
+
+    pivots = {
+        "01_body": [round(455 / w, 4), round(388 / h, 4)],
+        "02_tail": [round(570 / w, 4), round(318 / h, 4)],
+        "03_eyes_blink": [round(422 / w, 4), round(124 / h, 4)],
+    }
+    (work_dir / "local_pivots.json").write_text(json.dumps(pivots, indent=2), encoding="utf-8")
+    print("[decompose:follower] built 3 pixel-locked anime layers (body, tail, blink eyes)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--target", choices=["olruggio", "brushbuddies", "all"], default="all")
+    parser.add_argument(
+        "--target",
+        choices=["olruggio", "brushbuddies", "curled", "follower", "all"],
+        default="all",
+    )
     args = parser.parse_args()
     if args.target in ("olruggio", "all"):
         decompose_olruggio()
     if args.target in ("brushbuddies", "all"):
         decompose_brushbuddies()
+    if args.target in ("curled", "all"):
+        decompose_curled()
+    if args.target in ("follower", "all"):
+        decompose_follower()
 
 
 if __name__ == "__main__":

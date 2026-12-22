@@ -101,6 +101,13 @@ export interface CompanionArtConfig {
   height: number;
 }
 
+export interface ScrollCompanionConfig extends CompanionArtConfig {
+  toProjectsLabel: string;
+  toProfileLabel: string;
+  hintToProjects: string;
+  hintToProfile: string;
+}
+
 export interface NavigationConfig {
   profileLabel: string;
   projectsLabel: string;
@@ -145,6 +152,8 @@ export interface ProfileConfig {
   characterWeights?: string;
   /** Декоративный компаньон-стикер (кисточники) на верхней грани карточки */
   companionArt?: CompanionArtConfig;
+  /** Плавающий scroll-linked кисточник-спутник, летящий вдоль правого поля при скролле */
+  scrollCompanion?: ScrollCompanionConfig;
   /** Тонкий атмосферный арт-акцент в стеклянном фоне карточки */
   cardBackdropArt?: string;
   /** Режим наложения фона карточки: "ink" инвертирует белый бумажный лист в тонкую гравировку, "dark" для тёмных сцен */
@@ -189,6 +198,16 @@ export const profile: ProfileConfig = {
     alt: "Белый и чёрный кисточники",
     width: 315,
     height: 330,
+  },
+  scrollCompanion: {
+    image: curatedArt.brushbuddyAnime,
+    alt: "Кисточник-спутник",
+    width: 860,
+    height: 624,
+    toProjectsLabel: "Перелететь к проектам с кисточником",
+    toProfileLabel: "Вернуться к профилю с кисточником",
+    hintToProjects: "К проектам",
+    hintToProfile: "Наверх",
   },
   cardBackdropArt: curatedArt.olruggioSittingManga,
   cardBackdropTone: "ink",

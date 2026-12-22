@@ -5,9 +5,11 @@ import {
   useMotionValue,
   useSpring,
   type AnimationPlaybackControls,
+  type MotionValue,
 } from "framer-motion";
 import { ArrowUp, ArrowUpRight, Bot, Globe, Wrench } from "lucide-react";
 import {
+  curatedArt,
   resolveOptionalImage,
   sanitizeExternalUrl,
   type CompanionArtConfig,
@@ -18,6 +20,7 @@ import {
 } from "../config/profile";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { emitBurstFromElement } from "../lib/magicFxBus";
+import { CurledBrushbuddyRig } from "./CurledBrushbuddyRig";
 import { GitHubIcon } from "./icons/BrandIcons";
 import { SlidingTabIndicator } from "./SlidingTabIndicator";
 
@@ -27,6 +30,8 @@ interface ProjectsSectionProps {
   github?: GithubContact;
   backToTopLabel: string;
   enablePointerFx: boolean;
+  pointerX?: MotionValue<number>;
+  pointerY?: MotionValue<number>;
   onBackToTop?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
@@ -55,6 +60,8 @@ interface CompanionAccentProps {
   companion: CompanionArtConfig;
   enablePointerFx: boolean;
   prefersReducedMotion: boolean;
+  pointerX?: MotionValue<number>;
+  pointerY?: MotionValue<number>;
 }
 
 /**
@@ -87,11 +94,17 @@ function ProjectsCompanion({
   companion,
   enablePointerFx,
   prefersReducedMotion,
+  pointerX,
+  pointerY,
 }: CompanionAccentProps) {
   const hopY = useMotionValue(0);
   const hopRotate = useMotionValue(0);
   const tapCountRef = useRef(0);
+  const [tapCount, setTapCount] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
+  const [rigActive, setRigActive] = useState(false);
   const controlsRef = useRef<AnimationPlaybackControls[]>([]);
+  const useAnimatedRig = companion.image === curatedArt.brushbuddyCurled;
 
   const stopActiveAnimations = useCallback(() => {
     for (const ctrl of controlsRef.current) {
@@ -114,6 +127,7 @@ function ProjectsCompanion({
     if (prefersReducedMotion) return;
     stopActiveAnimations();
     tapCountRef.current += 1;
+    setTapCount((prev) => prev + 1);
     const tiltDir = tapCountRef.current % 2 === 0 ? -1 : 1;
 
     // Two-keyframe velocity impulse from live state (framer-motion v12 spring constraint G3)
@@ -155,8 +169,15 @@ function ProjectsCompanion({
       }}
       onPointerEnter={(event) => {
         if (!enablePointerFx || event.pointerType === "touch") return;
+        setIsHovered(true);
         triggerSpringHop();
       }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "touch") return;
+        setIsHovered(false);
+      }}
+      onFocus={() => setIsHovered(true)}
+      onBlur={() => setIsHovered(false)}
       aria-label={`Погладить кисточника: ${companion.alt}`}
       title={companion.alt}
       style={prefersReducedMotion ? undefined : { y: hopY, rotate: hopRotate }}
@@ -166,18 +187,34 @@ function ProjectsCompanion({
         aria-hidden="true"
         className="pointer-events-none absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(192,132,252,0.28)_0%,rgba(251,191,36,0.1)_44%,transparent_72%)] opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100"
       />
-      <div className="animate-companion-snooze relative">
-        <img
-          src={companion.image}
-          alt={companion.alt}
-          width={companion.width}
-          height={companion.height}
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          style={{ aspectRatio: `${companion.width} / ${companion.height}` }}
-          className="companion-shadow block h-auto w-[72px] object-contain sm:w-[88px]"
-        />
+      <div className={rigActive ? "relative w-[72px] sm:w-[88px]" : "animate-companion-snooze relative w-[72px] sm:w-[88px]"}>
+        {useAnimatedRig ? (
+          <CurledBrushbuddyRig
+            fallbackSrc={companion.image}
+            alt={companion.alt}
+            width={companion.width}
+            height={companion.height}
+            isHovered={isHovered}
+            tapCount={tapCount}
+            pointerX={pointerX}
+            pointerY={pointerY}
+            enablePointerFx={enablePointerFx}
+            prefersReducedMotion={prefersReducedMotion}
+            onRigStateChange={setRigActive}
+          />
+        ) : (
+          <img
+            src={companion.image}
+            alt={companion.alt}
+            width={companion.width}
+            height={companion.height}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            style={{ aspectRatio: `${companion.width} / ${companion.height}` }}
+            className="companion-shadow block h-auto w-full object-contain"
+          />
+        )}
       </div>
     </motion.button>
   );
@@ -422,6 +459,8 @@ export function ProjectsSection({
   github,
   backToTopLabel,
   enablePointerFx,
+  pointerX,
+  pointerY,
   onBackToTop,
 }: ProjectsSectionProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -500,6 +539,8 @@ export function ProjectsSection({
               companion={section.companionArt}
               enablePointerFx={enablePointerFx}
               prefersReducedMotion={prefersReducedMotion}
+              pointerX={pointerX}
+              pointerY={pointerY}
             />
           ) : null}
         </div>

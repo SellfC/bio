@@ -15,6 +15,7 @@ import { CharacterStage } from "./components/CharacterStage";
 import { EnterCurtain } from "./components/EnterCurtain";
 import { MagicAtmosphereCanvas } from "./components/MagicAtmosphereCanvas";
 import { ProjectsSection } from "./components/ProjectsSection";
+import { ScrollFollowerBrushbuddy } from "./components/ScrollFollowerBrushbuddy";
 import { SlidingTabIndicator } from "./components/SlidingTabIndicator";
 import { profile as defaultProfile, type ProfileConfig } from "./config/profile";
 import { useFinePointer } from "./hooks/useFinePointer";
@@ -197,7 +198,7 @@ export function App({ config = defaultProfile }: AppProps) {
   }, [hasProjects, releaseScrollLock]);
 
   const navigateToSection = useCallback(
-    (target: "profile" | "projects", event?: React.MouseEvent<HTMLAnchorElement>) => {
+    (target: "profile" | "projects", event?: React.MouseEvent<HTMLElement>) => {
       event?.preventDefault();
       releaseScrollLock();
       programmaticTargetRef.current = target;
@@ -405,7 +406,7 @@ export function App({ config = defaultProfile }: AppProps) {
                     ? { y: 0, opacity: 1 }
                     : { y: heroStageY, opacity: heroStageOpacity }
                 }
-                className="flex w-full flex-col items-center justify-center md:flex-row md:items-end md:gap-8 lg:gap-12 xl:gap-16"
+                className="flex w-full flex-col items-center justify-center md:flex-row md:items-center md:gap-8 lg:gap-12 xl:gap-16"
               >
                 <CharacterStage
                   entered={entered}
@@ -480,9 +481,24 @@ export function App({ config = defaultProfile }: AppProps) {
                 github={config.github}
                 backToTopLabel={config.navigation.backToTopLabel}
                 enablePointerFx={enablePointerFx}
+                pointerX={pointerX}
+                pointerY={pointerY}
                 onBackToTop={(event) => navigateToSection("profile", event)}
               />
             </div>
+          ) : null}
+
+          {config.scrollCompanion && hasProjects ? (
+            <ScrollFollowerBrushbuddy
+              companion={config.scrollCompanion}
+              entered={entered}
+              hasProjects={hasProjects}
+              activeSection={activeSection}
+              pointerX={pointerX}
+              pointerY={pointerY}
+              enablePointerFx={enablePointerFx}
+              onNavigate={navigateToSection}
+            />
           ) : null}
         </main>
 
