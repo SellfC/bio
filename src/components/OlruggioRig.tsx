@@ -36,6 +36,8 @@ export interface OlruggioRigProps {
   pointerX: MotionValue<number>;
   pointerY: MotionValue<number>;
   enablePointerFx: boolean;
+  /** Boost to 60fps when pointerX/Y changes (true for desktop cursor, false for synthetic touch ambient drift). */
+  boostOnPointerMove?: boolean;
   swipeWind?: MotionValue<number>;
   prefersReducedMotion: boolean;
   className?: string;
@@ -356,6 +358,7 @@ export function OlruggioRig({
   pointerX,
   pointerY,
   enablePointerFx,
+  boostOnPointerMove,
   swipeWind,
   prefersReducedMotion,
   className = "",
@@ -395,6 +398,7 @@ export function OlruggioRig({
   const enteredRef = useRef(entered);
   const engagedRef = useRef(isEngaged);
   const enablePointerRef = useRef(enablePointerFx);
+  const boostOnPointerMoveRef = useRef(boostOnPointerMove ?? enablePointerFx);
   const pointerXRef = useRef(pointerX);
   const pointerYRef = useRef(pointerY);
   const swipeWindRef = useRef(swipeWind);
@@ -409,6 +413,7 @@ export function OlruggioRig({
   enteredRef.current = entered;
   engagedRef.current = isEngaged;
   enablePointerRef.current = enablePointerFx;
+  boostOnPointerMoveRef.current = boostOnPointerMove ?? enablePointerFx;
   pointerXRef.current = pointerX;
   pointerYRef.current = pointerY;
   swipeWindRef.current = swipeWind;
@@ -848,16 +853,18 @@ export function OlruggioRig({
         return;
       }
 
-      const curTargetPtrX = enablePointerRef.current ? pointerXRef.current.get() : 0;
-      const curTargetPtrY = enablePointerRef.current ? pointerYRef.current.get() : 0;
-      if (
-        Math.abs(curTargetPtrX - prevTargetPtrX) > 0.002 ||
-        Math.abs(curTargetPtrY - prevTargetPtrY) > 0.002
-      ) {
-        prevTargetPtrX = curTargetPtrX;
-        prevTargetPtrY = curTargetPtrY;
-        lastPtrActivityMs = now;
-        notifyFrameActivity(950);
+      if (boostOnPointerMoveRef.current) {
+        const curTargetPtrX = pointerXRef.current.get();
+        const curTargetPtrY = pointerYRef.current.get();
+        if (
+          Math.abs(curTargetPtrX - prevTargetPtrX) > 0.002 ||
+          Math.abs(curTargetPtrY - prevTargetPtrY) > 0.002
+        ) {
+          prevTargetPtrX = curTargetPtrX;
+          prevTargetPtrY = curTargetPtrY;
+          lastPtrActivityMs = now;
+          notifyFrameActivity(950);
+        }
       }
 
       simTime += dt;

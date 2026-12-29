@@ -21,6 +21,7 @@ interface CharacterStageProps {
   pointerX: MotionValue<number>;
   pointerY: MotionValue<number>;
   enableParallax: boolean;
+  boostOnPointerMove?: boolean;
   swipeWind?: MotionValue<number>;
   onInteract: () => void;
 }
@@ -37,6 +38,7 @@ export function CharacterStage({
   pointerX,
   pointerY,
   enableParallax,
+  boostOnPointerMove,
   swipeWind,
   onInteract,
 }: CharacterStageProps) {
@@ -262,6 +264,7 @@ export function CharacterStage({
                       pointerX={pointerX}
                       pointerY={pointerY}
                       enablePointerFx={enableParallax}
+                      boostOnPointerMove={boostOnPointerMove ?? enableParallax}
                       swipeWind={swipeWind}
                       prefersReducedMotion={prefersReducedMotion}
                       onRigStateChange={setRigActive}

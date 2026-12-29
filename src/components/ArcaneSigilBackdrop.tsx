@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { motion, useScroll, useSpring, useTransform, type MotionValue } from "framer-motion";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 
@@ -32,24 +33,26 @@ export function ArcaneSigilBackdrop({
 }: ArcaneSigilBackdropProps) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const { scrollY: pageScrollY } = useScroll();
+  const enablePointerRef = useRef(enablePointerFx);
+  enablePointerRef.current = enablePointerFx;
 
   const rawX = useTransform(pointerX, [-1, 1], [-12, 12]);
   const rawY = useTransform(pointerY, [-1, 1], [-9, 9]);
   const parallaxX = useSpring(rawX, SPRING_SIGIL);
   const parallaxY = useSpring(rawY, SPRING_SIGIL);
 
-  // Smooth scroll + pointer-driven counter-rotation (settles cleanly to rest at 0% idle GPU)
+  // Smooth scroll + fine-pointer counter-rotation (ignores synthetic touch drift so idle GPU stays 0.0% on desktop & mobile)
   const rawOuterRotate = useTransform(
     [pageScrollY, pointerX, pointerY],
-    ([sy, px, py]: number[]) => sy * 0.048 + px * 8.5 - py * 3.5,
+    ([sy, px, py]: number[]) => sy * 0.048 + (enablePointerRef.current ? px * 8.5 - py * 3.5 : 0),
   );
   const rawInnerRotate = useTransform(
     [pageScrollY, pointerX, pointerY],
-    ([sy, px, py]: number[]) => -sy * 0.072 - px * 12.5 + py * 4.5,
+    ([sy, px, py]: number[]) => -sy * 0.072 + (enablePointerRef.current ? -px * 12.5 + py * 4.5 : 0),
   );
   const rawPeripheralRotate = useTransform(
     [pageScrollY, pointerX],
-    ([sy, px]: number[]) => sy * 0.042 + px * 6.0,
+    ([sy, px]: number[]) => sy * 0.042 + (enablePointerRef.current ? px * 6.0 : 0),
   );
   const rawMobileArcRotate = useTransform(pageScrollY, (sy) => -sy * 0.055);
 

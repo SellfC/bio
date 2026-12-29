@@ -4257,4 +4257,152 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
       vi.stubGlobal("Image", OriginalImage);
     }
   });
+
+  it("allows MagicAtmosphereCanvas to sleep on mobile touch even while ambient pointerX/Y drifts, and hides canvas while paused before Enter", () => {
+    resetFrameClockForTests();
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const mockCtx = {
+      ...createMockCanvas2dContext(),
+      createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      fillRect: vi.fn(),
+      fillStyle: "",
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+    };
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
+      );
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const nowSpy = vi.spyOn(performance, "now");
+    let fakeNow = 0;
+    nowSpy.mockImplementation(() => fakeNow);
+
+    try {
+      // Mounted with entered=false -> canvas starts hidden (display: none) behind EnterCurtain
+      const { container, rerender, unmount } = render(
+        <MagicAtmosphereCanvas
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={false}
+          isMusicPlaying={true}
+          entered={false}
+        />,
+      );
+      const wrapper = container.firstElementChild as HTMLElement;
+      const canvas = container.querySelector("canvas")!;
+      expect(wrapper).toHaveAttribute("data-atmosphere-state", "paused");
+      expect(canvas.style.display).toBe("none");
+
+      // Enter on touch device (enablePointerFx=false) while ambient drift mutates pointerX/Y every frame
+      rerender(
+        <MagicAtmosphereCanvas
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={false}
+          isMusicPlaying={true}
+          entered={true}
+        />,
+      );
+      expect(wrapper).toHaveAttribute("data-atmosphere-state", "running");
+      expect(canvas.style.display).toBe("block");
+
+      act(() => {
+        for (let i = 0; i < 120 && rafCallbacks.length > 0; i++) {
+          fakeNow += 25;
+          px.set(Math.sin(fakeNow * 0.002) * 0.4);
+          py.set(Math.cos(fakeNow * 0.002) * 0.3);
+          rafCallbacks.shift()?.(fakeNow);
+        }
+      });
+
+      // Must still enter zero-GPU sleep instead of staying pegged at 60fps forever
+      expect(wrapper).toHaveAttribute("data-atmosphere-state", "sleeping");
+      expect(canvas.style.display).toBe("none");
+      expect(rafCallbacks).toHaveLength(0);
+      unmount();
+    } finally {
+      resetFrameClockForTests();
+      nowSpy.mockRestore();
+      getContextSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it("repaints BrushbuddiesRig immediately when window resize changes canvas backing dimensions during calm idle", async () => {
+    resetFrameClockForTests();
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const mockCtx = createMockCanvas2dContext();
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "2d" ? (mockCtx as unknown as CanvasRenderingContext2D) : null,
+      );
+    const OriginalImage = globalThis.Image;
+    vi.stubGlobal("Image", makeMockRigImageClass(315, 330));
+
+    let fakeNow = 0;
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => fakeNow);
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+
+    try {
+      const { container, unmount } = render(
+        <BrushbuddiesRig
+          fallbackSrc="brushbuddies.png"
+          alt="Кисточники"
+          width={315}
+          height={330}
+          entered={true}
+          isCardEngaged={false}
+          tapCount={0}
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={true}
+          prefersReducedMotion={false}
+        />,
+      );
+      await waitFor(() => {
+        expect(container.querySelector('[data-rig-active="true"]')).toBeInTheDocument();
+      });
+
+      // Advance past initial 1.3s wake so BrushbuddiesRig parks at calm idle rest
+      act(() => {
+        for (let i = 0; i < 60; i++) {
+          fakeNow += 35;
+          rafCallbacks.shift()?.(fakeNow);
+        }
+      });
+
+      const root = container.firstElementChild as HTMLElement;
+      Object.defineProperty(root, "clientWidth", { configurable: true, value: 74 });
+      Object.defineProperty(root, "clientHeight", { configurable: true, value: 78 });
+      mockCtx.drawImage.mockClear();
+
+      // Resize changes canvas.width/height (clearing backing store) -> must repaint immediately
+      fireEvent(window, new Event("resize"));
+      expect(mockCtx.drawImage).toHaveBeenCalled();
+      unmount();
+    } finally {
+      resetFrameClockForTests();
+      nowSpy.mockRestore();
+      getContextSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+      vi.stubGlobal("Image", OriginalImage);
+    }
+  });
 });

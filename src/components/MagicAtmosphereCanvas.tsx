@@ -544,8 +544,8 @@ export function MagicAtmosphereCanvas({
 
       simTime += dt;
 
-      const targetPtrX = pointerXRef.current.get();
-      const targetPtrY = pointerYRef.current.get();
+      const targetPtrX = enablePointerRef.current ? pointerXRef.current.get() : 0;
+      const targetPtrY = enablePointerRef.current ? pointerYRef.current.get() : 0;
       const ease = 1 - Math.exp(-5.0 * dt);
       smoothPtrX += (targetPtrX - smoothPtrX) * ease;
       smoothPtrY += (targetPtrY - smoothPtrY) * ease;
@@ -637,7 +637,8 @@ export function MagicAtmosphereCanvas({
 
       // Go to zero-GPU sleep once all bursts, trails, rings, constellations, fade-out, and scroll have settled
       const ptrSettled =
-        Math.abs(targetPtrX - smoothPtrX) < 0.004 && Math.abs(targetPtrY - smoothPtrY) < 0.004;
+        !enablePointerRef.current ||
+        (Math.abs(targetPtrX - smoothPtrX) < 0.004 && Math.abs(targetPtrY - smoothPtrY) < 0.004);
       const scrollSettled = Math.abs(rawScrollNow - smoothScrollY) < 0.5;
       const idleElapsed = idleMs >= IDLE_SLEEP_MS;
       if (
@@ -926,6 +927,7 @@ export function MagicAtmosphereCanvas({
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     if (document.hidden || !enteredRef.current) {
+      canvas.style.display = "none";
       wrapper.dataset.atmosphereState = "paused";
     } else {
       startLoop(1200);

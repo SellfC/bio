@@ -10,10 +10,11 @@ interface SubscriberEntry {
   lastTickMs: number;
 }
 
-const MIN_ACTIVE_MS = 15.0;
-// Phase-locked ~30fps smooth idle (every 2nd 60Hz VSync; every active rig & equalizer commits
-// on the exact same VSync so Chrome Viz + Windows DWM sleep every alternate frame).
-const MIN_IDLE_MS = 31.5;
+// 12.5ms absorbs ±3ms 60Hz VSync jitter without dropping active 60fps frames while capping 120Hz+ displays.
+const MIN_ACTIVE_MS = 12.5;
+// Phase-locked ~30fps smooth idle (every 2nd 60Hz VSync; 28.0ms avoids jitter hitches down to 20fps
+// while keeping every active rig & equalizer committed on the exact same VSync so Viz/DWM sleep alternate frames).
+const MIN_IDLE_MS = 28.0;
 
 const subscribers = new Set<SubscriberEntry>();
 let rafId = 0;

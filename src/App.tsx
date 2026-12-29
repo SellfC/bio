@@ -25,7 +25,7 @@ import { useFinePointer } from "./hooks/useFinePointer";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useMusicPlayer } from "./hooks/useMusicPlayer";
 import { emitMagicBurst } from "./lib/magicFxBus";
-import { subscribeFrameClock } from "./lib/frameClock";
+import { notifyFrameActivity, subscribeFrameClock } from "./lib/frameClock";
 
 interface AppProps {
   config?: ProfileConfig;
@@ -162,6 +162,7 @@ export function App({ config = defaultProfile }: AppProps) {
         const h = window.innerHeight || 1;
         pointerX.set((event.clientX / w) * 2 - 1);
         pointerY.set((event.clientY / h) * 2 - 1);
+        notifyFrameActivity(950);
       };
 
       const handlePointerLeave = () => {
@@ -402,7 +403,7 @@ export function App({ config = defaultProfile }: AppProps) {
         <ArcaneSigilBackdrop
           pointerX={pointerX}
           pointerY={pointerY}
-          enablePointerFx={enableSceneParallax}
+          enablePointerFx={enablePointerFx}
           scrollY={ambientHeroY}
           scrollOpacity={sigilScrollOpacity}
           projectsArcOpacity={hasProjects ? projectsArcOpacity : undefined}
@@ -568,6 +569,7 @@ export function App({ config = defaultProfile }: AppProps) {
                   pointerX={pointerX}
                   pointerY={pointerY}
                   enableParallax={enableSceneParallax}
+                  boostOnPointerMove={enablePointerFx}
                   swipeWind={enableTouchAmbient ? swipeWind : undefined}
                   onInteract={handleCharacterInteract}
                 />

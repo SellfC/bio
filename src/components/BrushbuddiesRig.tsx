@@ -33,6 +33,8 @@ export interface BrushbuddiesRigProps {
   pointerY?: MotionValue<number>;
   tiltY?: MotionValue<number>;
   enablePointerFx: boolean;
+  /** Boost to 60fps when pointerX/Y changes (true for desktop cursor, false for synthetic touch ambient drift). */
+  boostOnPointerMove?: boolean;
   prefersReducedMotion: boolean;
   className?: string;
   onRigStateChange?: (active: boolean) => void;
@@ -60,6 +62,7 @@ export function BrushbuddiesRig({
   pointerY,
   tiltY,
   enablePointerFx,
+  boostOnPointerMove,
   prefersReducedMotion,
   className = "",
   onRigStateChange,
@@ -72,6 +75,7 @@ export function BrushbuddiesRig({
   const enteredRef = useRef(entered);
   const engagedRef = useRef(isCardEngaged);
   const enablePointerRef = useRef(enablePointerFx);
+  const boostOnPointerMoveRef = useRef(boostOnPointerMove ?? enablePointerFx);
   const pointerXRef = useRef(pointerX);
   const pointerYRef = useRef(pointerY);
   const tiltYRef = useRef(tiltY);
@@ -84,6 +88,7 @@ export function BrushbuddiesRig({
   enteredRef.current = entered;
   engagedRef.current = isCardEngaged;
   enablePointerRef.current = enablePointerFx;
+  boostOnPointerMoveRef.current = boostOnPointerMove ?? enablePointerFx;
   pointerXRef.current = pointerX;
   pointerYRef.current = pointerY;
   tiltYRef.current = tiltY;
@@ -235,7 +240,7 @@ export function BrushbuddiesRig({
     const images: Record<string, HTMLImageElement> = {};
 
     const resizeCanvas = () => {
-      if (disposed) return;
+      if (disposed) return false;
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const layoutW = container.clientWidth || width;
       const layoutH = container.clientHeight || height;
@@ -244,7 +249,11 @@ export function BrushbuddiesRig({
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
+        // Assigning canvas.width/height clears the backing store; force an immediate repaint even while calm-idle parked.
+        hasPaintedIdleRest = false;
+        return true;
       }
+      return false;
     };
 
     const evaluatePose = (dt: number) => {
@@ -365,18 +374,18 @@ export function BrushbuddiesRig({
         return;
       }
 
-      const curPtrX =
-        enablePointerRef.current && pointerXRef.current ? pointerXRef.current.get() : 0;
-      const curPtrY =
-        enablePointerRef.current && pointerYRef.current ? pointerYRef.current.get() : 0;
-      if (
-        Math.abs(curPtrX - prevTargetPtrX) > 0.002 ||
-        Math.abs(curPtrY - prevTargetPtrY) > 0.002
-      ) {
-        prevTargetPtrX = curPtrX;
-        prevTargetPtrY = curPtrY;
-        lastPtrActivityMs = now;
-        notifyFrameActivity(950);
+      if (boostOnPointerMoveRef.current) {
+        const curPtrX = pointerXRef.current ? pointerXRef.current.get() : 0;
+        const curPtrY = pointerYRef.current ? pointerYRef.current.get() : 0;
+        if (
+          Math.abs(curPtrX - prevTargetPtrX) > 0.002 ||
+          Math.abs(curPtrY - prevTargetPtrY) > 0.002
+        ) {
+          prevTargetPtrX = curPtrX;
+          prevTargetPtrY = curPtrY;
+          lastPtrActivityMs = now;
+          notifyFrameActivity(950);
+        }
       }
 
       simTime += dt;
@@ -447,8 +456,11 @@ export function BrushbuddiesRig({
     };
 
     const handleResize = () => {
-      resizeCanvas();
-      if (assetsLoaded && !isRunning) drawFrame();
+      const resized = resizeCanvas();
+      if (assetsLoaded && (resized || !isRunning)) {
+        drawFrame();
+        hasPaintedIdleRest = true;
+      }
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);

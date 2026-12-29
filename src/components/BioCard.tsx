@@ -186,6 +186,7 @@ function PerchedCompanion({
               pointerY={pointerY}
               tiltY={tiltY}
               enablePointerFx={enableAmbientParallax}
+              boostOnPointerMove={enablePointerFx}
               prefersReducedMotion={prefersReducedMotion}
               onRigStateChange={setRigActive}
             />
@@ -232,11 +233,26 @@ export function BioCard({
   const isFocusedRef = useRef(false);
   const [copiedDiscord, setCopiedDiscord] = useState(false);
   const [cardEngaged, setCardEngaged] = useState(false);
+  const [keep3dStage, setKeep3dStage] = useState(false);
+  const flat3dTimerRef = useRef<number | null>(null);
 
   const syncEngage = useCallback(() => {
     const next = isHoveredRef.current || isFocusedRef.current;
     setCardEngaged(next);
     onEngageChange(next);
+    if (flat3dTimerRef.current !== null) {
+      window.clearTimeout(flat3dTimerRef.current);
+      flat3dTimerRef.current = null;
+    }
+    if (next) {
+      setKeep3dStage(true);
+    } else {
+      // Wait for rotateX/rotateY spring to settle back to 0° before flattening preserve-3d (avoids mid-tilt Z-pop)
+      flat3dTimerRef.current = window.setTimeout(() => {
+        flat3dTimerRef.current = null;
+        setKeep3dStage(false);
+      }, 480);
+    }
   }, [onEngageChange]);
 
   // Compositor-only cursor-tracked amethyst spotlight (transform translate, zero per-frame gradient repaint)
@@ -267,6 +283,9 @@ export function BioCard({
       copyAttemptRef.current += 1;
       if (copyResetTimerRef.current !== null) {
         window.clearTimeout(copyResetTimerRef.current);
+      }
+      if (flat3dTimerRef.current !== null) {
+        window.clearTimeout(flat3dTimerRef.current);
       }
     };
   }, []);
@@ -401,7 +420,7 @@ export function BioCard({
               rotateX,
               rotateY,
               transformPerspective: 1100,
-              transformStyle: cardEngaged ? "preserve-3d" : "flat",
+              transformStyle: keep3dStage ? "preserve-3d" : "flat",
             }
           : enableTouchAmbient && scrollTiltX
             ? {
