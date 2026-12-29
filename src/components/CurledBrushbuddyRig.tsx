@@ -148,7 +148,7 @@ export function CurledBrushbuddyRig({
 
     let ctx: CanvasRenderingContext2D | null = null;
     try {
-      ctx = canvas.getContext("2d");
+      ctx = canvas.getContext("2d", { willReadFrequently: true });
     } catch {
       ctx = null;
     }
@@ -483,6 +483,8 @@ export function CurledBrushbuddyRig({
             inset: `-${BLEED_PCT}%`,
             width: `${CANVAS_PCT}%`,
             height: `${CANVAS_PCT}%`,
+            willChange: "transform",
+            contain: "strict",
           }}
           className={`pointer-events-none absolute block ${
             showRig ? "opacity-100" : "opacity-0"

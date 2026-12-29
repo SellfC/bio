@@ -393,7 +393,7 @@ export function App({ config = defaultProfile }: AppProps) {
           entered ? "min-h-[100dvh] overflow-x-clip" : "h-[100dvh] overflow-hidden"
         }`}
       >
-        {/* Single static obsidian-amethyst stage backdrop + pre-baked 64x64 film grain (replaces 6 stacked fixed layers) */}
+        {/* Single static smooth obsidian-amethyst stage backdrop (zero noise PNG, zero GPU idle cost) */}
         <div
           aria-hidden="true"
           className="obsidian-stage-backdrop pointer-events-none fixed inset-0 z-0"
@@ -407,7 +407,6 @@ export function App({ config = defaultProfile }: AppProps) {
           scrollOpacity={sigilScrollOpacity}
           projectsArcOpacity={hasProjects ? projectsArcOpacity : undefined}
           entered={entered}
-          canvasDriven={!prefersReducedMotion}
         />
 
         <MagicAtmosphereCanvas

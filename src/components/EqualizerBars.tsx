@@ -33,9 +33,15 @@ export function EqualizerBars({ testId, compact = false }: EqualizerBarsProps) {
     }
 
     let simTime = 0;
+    let tickMod = 0;
     return subscribeFrameClock({
-      onTick: (_now, dt) => {
+      onTick: (_now, dt, isHighRate) => {
         simTime += dt;
+        // In calm idle update equalizer every 5th shared tick (~6Hz) so the 16x14px badge
+        // pulses musically while minimizing root-pass damage-rect expansion across BioCard.
+        if (!isHighRate && tickMod++ % 5 !== 0) {
+          return;
+        }
         for (let i = 0; i < BAR_SPECS.length; i++) {
           const el = bars[i];
           if (!el) continue;
@@ -52,8 +58,9 @@ export function EqualizerBars({ testId, compact = false }: EqualizerBarsProps) {
     <span
       aria-hidden="true"
       data-testid={testId}
+      style={{ willChange: "transform", contain: "strict" }}
       className={`pointer-events-none absolute flex items-end gap-[2px] rounded bg-[#07040F]/78 px-1 py-[2px] ${
-        compact ? "right-0.5 bottom-0.5 h-3" : "right-1 bottom-1 h-3.5"
+        compact ? "right-0.5 bottom-0.5 h-3 w-4" : "right-1 bottom-1 h-3.5 w-4"
       }`}
     >
       <span ref={bar0Ref} className="eq-bar" />

@@ -11,7 +11,9 @@ interface SubscriberEntry {
 }
 
 const MIN_ACTIVE_MS = 15.0;
-const MIN_IDLE_MS = 48.0; // Phase-locked 20fps calm idle so Viz & DWM sleep 2 of 3 VSyncs
+// Phase-locked ~30fps smooth idle (every 2nd 60Hz VSync; every active rig & equalizer commits
+// on the exact same VSync so Chrome Viz + Windows DWM sleep every alternate frame).
+const MIN_IDLE_MS = 31.5;
 
 const subscribers = new Set<SubscriberEntry>();
 let rafId = 0;
@@ -84,7 +86,7 @@ function pump(now: number) {
       prev === 0
         ? isHighRate
           ? 0.016
-          : 0.05
+          : 0.033
         : Math.min(0.08, Math.max(0.001, (now - prev) / 1000));
     entry.lastTickMs = now;
     entry.listener.onTick(now, dt, isHighRate);
@@ -121,7 +123,7 @@ export function notifyFrameActivity(durationMs = 950): void {
 
 /**
  * Subscribe to the single phase-locked requestAnimationFrame driver.
- * All active canvases/rigs tick on the exact same VSync (20fps calm idle, 60fps active).
+ * All active canvases/rigs tick on the exact same VSync (~30fps smooth idle, 60fps active).
  */
 export function subscribeFrameClock(listener: FrameClockListener): () => void {
   const entry: SubscriberEntry = {

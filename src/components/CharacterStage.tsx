@@ -184,18 +184,18 @@ export function CharacterStage({
               : undefined
           }
         >
-          {/* Base amethyst rim backlight behind silhouette (compositor-only opacity & scale, zero live drop-shadow filter on WebGL) */}
+          {/* Multi-stop velvet amethyst backlight behind silhouette (clean aura without outline artifacts) */}
           <motion.div
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-x-10 -inset-y-8 -z-10 rounded-full"
+            className="pointer-events-none absolute -inset-x-12 -inset-y-10 -z-10 rounded-full"
             animate={{
-              opacity: engaged ? 0.96 : 0.68,
-              scale: engaged && !prefersReducedMotion ? 1.04 : 1,
+              opacity: engaged ? 0.98 : 0.76,
+              scale: engaged && !prefersReducedMotion ? 1.035 : 1,
             }}
             transition={{ duration: 0.24, ease: "easeOut" }}
             style={{
               background:
-                "radial-gradient(ellipse 58% 64% at 54% 46%, rgba(139, 92, 246, 0.34) 0%, rgba(192, 132, 252, 0.14) 40%, transparent 72%)",
+                "radial-gradient(ellipse 56% 62% at 54% 44%, rgba(139, 92, 246, 0.28) 0%, rgba(192, 132, 252, 0.14) 28%, rgba(91, 33, 182, 0.065) 52%, transparent 76%)",
             }}
           />
 

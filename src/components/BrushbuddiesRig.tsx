@@ -141,7 +141,7 @@ export function BrushbuddiesRig({
 
     let ctx: CanvasRenderingContext2D | null = null;
     try {
-      ctx = canvas.getContext("2d");
+      ctx = canvas.getContext("2d", { willReadFrequently: true });
     } catch {
       ctx = null;
     }
@@ -229,6 +229,8 @@ export function BrushbuddiesRig({
     let smoothTiltY = 0;
     let prevTiltY = 0;
     let smoothEngage = 0;
+    let idleWakeRemaining = 1.2;
+    let hasPaintedIdleRest = false;
 
     const images: Record<string, HTMLImageElement> = {};
 
@@ -353,8 +355,6 @@ export function BrushbuddiesRig({
         simTime < 1.2 ||
         excitementRef.current > 0.02 ||
         pendingExciteImpulseRef.current > 0 ||
-        extraOverlays[0].opacity > 0.01 ||
-        extraOverlays[1].opacity > 0.01 ||
         now - lastPtrActivityMs < 950
       );
     };
@@ -381,7 +381,37 @@ export function BrushbuddiesRig({
 
       simTime += dt;
       evaluatePose(dt);
-      drawFrame();
+
+      // Blink & tail-flutter wake windows during calm idle: trigger synchronized with natural
+      // async blinks instead of redundant extra timer bursts, so Brushbuddies stays alive and
+      // blinks/flutters naturally at 30-60fps while minimizing Chrome Viz root damage-rect expansion.
+      const isBlinking = extraOverlays[0].opacity > 0.01 || extraOverlays[1].opacity > 0.01;
+      const isInteractive =
+        simTime < 1.3 ||
+        engagedRef.current ||
+        excitementRef.current > 0.02 ||
+        pendingExciteImpulseRef.current > 0 ||
+        isBlinking ||
+        now - lastPtrActivityMs < 1100;
+
+      if (isInteractive) {
+        idleWakeRemaining = isBlinking ? Math.max(idleWakeRemaining, 0.14) : Math.max(idleWakeRemaining, 0.35);
+        hasPaintedIdleRest = false;
+        drawFrame();
+        return;
+      }
+
+      if (idleWakeRemaining > 0) {
+        idleWakeRemaining = Math.max(0, idleWakeRemaining - dt);
+        hasPaintedIdleRest = false;
+        drawFrame();
+        return;
+      }
+
+      if (!hasPaintedIdleRest) {
+        hasPaintedIdleRest = true;
+        drawFrame();
+      }
     };
 
     const startLoop = () => {
@@ -516,6 +546,7 @@ export function BrushbuddiesRig({
         <canvas
           ref={canvasRef}
           aria-hidden="true"
+          style={{ willChange: "transform", contain: "strict" }}
           className={`pointer-events-none absolute inset-0 block h-full w-full ${
             showRig ? "opacity-100" : "opacity-0"
           }`}

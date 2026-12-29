@@ -22,5 +22,5 @@ Static personal bio site (`guns.lol`-inspired obsidian/amethyst aesthetic) built
 
 ## Context
 `ROADMAP.md` = status and plan; read it once before substantive work. Knowledge base:
-`C:\Users\Даня\Documents\ProjectBase\mybio_site\` — `rules.md` (read with the roadmap), `map.md`, `gotchas.md` / `negative.md`
+`C:\Users\Sell\Documents\ProjectBase\mybio_site\` — `rules.md` (read with the roadmap), `map.md`, `gotchas.md` / `negative.md`
 (search first), deep files indexed in `INDEX.md`. Maintained by the `roadmap` skill.

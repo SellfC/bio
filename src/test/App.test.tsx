@@ -3959,7 +3959,7 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
     }
   });
 
-  it("locks MagicAtmosphereCanvas DPR to 1, renders crisp glow/aurora stamps, and paces calm idle at ~20fps even with music playing", () => {
+  it("uses HiDPI DPR<=1.5, renders 3 crisp starlight stamps (no aurora banding stamps), sleeps at 0% idle GPU, and wakes immediately on bursts", () => {
     resetFrameClockForTests();
     const px = motionValue(0);
     const py = motionValue(0);
@@ -3987,6 +3987,9 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
       return rafCallbacks.length;
     });
     const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const nowSpy = vi.spyOn(performance, "now");
+    let fakeNow = 0;
+    nowSpy.mockImplementation(() => fakeNow);
 
     try {
       const { container, unmount } = render(
@@ -4000,38 +4003,38 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
       );
       const wrapper = container.firstElementChild as HTMLElement;
       const canvas = container.querySelector("canvas")!;
-      expect(wrapper).toHaveAttribute("data-canvas-dpr", "1");
-      expect(canvas.width).toBe(window.innerWidth || 1280);
-      // 3 crisp 48x48 starlight stamps + 2 soft 64x64 aurora blooms
-      expect(mockCtx.createRadialGradient).toHaveBeenCalledTimes(5);
+      expect(wrapper).toHaveAttribute("data-canvas-dpr", "1.5");
+      expect(canvas.width).toBe(Math.round((window.innerWidth || 1280) * 1.5));
+      // 3 crisp 48x48 starlight stamps only (64x64 banding aurora stamps removed)
+      expect(mockCtx.createRadialGradient).toHaveBeenCalledTimes(3);
 
-      // Step past initial 1.2s active window so phase-locked 20fps calm idle engages (music does NOT force 60fps)
-      let t = 0;
+      // Run past the ~1.4s idle window + fade-out so MagicAtmosphereCanvas cleanly enters zero-GPU sleep
       act(() => {
-        rafCallbacks.shift()?.(t);
-        for (let i = 0; i < 40; i++) {
-          t += 50;
-          rafCallbacks.shift()?.(t);
+        for (let i = 0; i < 120 && rafCallbacks.length > 0; i++) {
+          fakeNow += 25;
+          rafCallbacks.shift()?.(fakeNow);
         }
       });
       expect(mockCtx.drawImage).toHaveBeenCalled();
+      expect(wrapper).toHaveAttribute("data-atmosphere-state", "sleeping");
+      expect(canvas.style.display).toBe("none");
+      expect(rafCallbacks).toHaveLength(0);
 
-      // Advance only 32ms during calm idle -> frame skipped (0 extra clearRect)
+      // Waking via emitMagicBurst immediately restores canvas visibility and draws on the next tick
       mockCtx.clearRect.mockClear();
-      act(() => {
-        rafCallbacks.shift()?.(t + 32);
-      });
-      expect(mockCtx.clearRect).not.toHaveBeenCalled();
-
-      // Waking via emitMagicBurst immediately draws on the next 16ms tick
+      fakeNow += 32;
       emitMagicBurst({ x: 200, y: 200, palette: "amethyst", count: 8 });
+      expect(wrapper).toHaveAttribute("data-atmosphere-state", "running");
+      expect(canvas.style.display).toBe("block");
       act(() => {
-        rafCallbacks.shift()?.(t + 48);
+        fakeNow += 16;
+        rafCallbacks.shift()?.(fakeNow);
       });
       expect(mockCtx.clearRect).toHaveBeenCalledTimes(1);
       unmount();
     } finally {
       resetFrameClockForTests();
+      nowSpy.mockRestore();
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
       getContextSpy.mockRestore();
       rafSpy.mockRestore();
@@ -4039,57 +4042,83 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
     }
   });
 
-  it("renders zero animated SVGs in default canvas-driven ArcaneSigilBackdrop and static SVGs in fallback mode", () => {
+  it("renders crisp vector reactive SVGs in ArcaneSigilBackdrop without infinite CSS sigil-spin keyframes, and static SVGs under reduced motion", () => {
     const px = motionValue(0);
     const py = motionValue(0);
     const sy = motionValue(0);
     const op = motionValue(1);
     const projOp = motionValue(0.8);
 
-    const canvasView = render(
+    const reactiveView = render(
       <ArcaneSigilBackdrop
         pointerX={px}
         pointerY={py}
-        enablePointerFx={false}
+        enablePointerFx={true}
         scrollY={sy}
         scrollOpacity={op}
         projectsArcOpacity={projOp}
         entered={true}
-        canvasDriven={true}
       />,
     );
-    expect(canvasView.getByTestId("arcane-sigil-backdrop")).toHaveAttribute(
+    expect(reactiveView.getByTestId("arcane-sigil-backdrop")).toHaveAttribute(
       "data-sigil-renderer",
-      "canvas",
+      "svg-reactive",
     );
-    expect(canvasView.container.querySelectorAll("svg")).toHaveLength(0);
-    canvasView.unmount();
-
-    const staticView = render(
-      <ArcaneSigilBackdrop
-        pointerX={px}
-        pointerY={py}
-        enablePointerFx={false}
-        scrollY={sy}
-        scrollOpacity={op}
-        projectsArcOpacity={projOp}
-        entered={true}
-        canvasDriven={false}
-      />,
-    );
-    expect(staticView.getByTestId("arcane-sigil-backdrop")).toHaveAttribute(
-      "data-sigil-renderer",
-      "svg-static",
-    );
-    const svgs = staticView.container.querySelectorAll("svg");
-    expect(svgs).toHaveLength(4);
-    for (const svg of svgs) {
+    const reactiveSvgs = reactiveView.container.querySelectorAll("svg");
+    expect(reactiveSvgs).toHaveLength(4);
+    for (const svg of reactiveSvgs) {
       expect(svg.className.baseVal).not.toContain("sigil-spin");
     }
-    staticView.unmount();
+    reactiveView.unmount();
+
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+
+    try {
+      const staticView = render(
+        <ArcaneSigilBackdrop
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={false}
+          scrollY={sy}
+          scrollOpacity={op}
+          projectsArcOpacity={projOp}
+          entered={true}
+        />,
+      );
+      expect(staticView.getByTestId("arcane-sigil-backdrop")).toHaveAttribute(
+        "data-sigil-renderer",
+        "svg-static",
+      );
+      const svgs = staticView.container.querySelectorAll("svg");
+      expect(svgs).toHaveLength(4);
+      for (const svg of svgs) {
+        expect(svg.className.baseVal).not.toContain("sigil-spin");
+      }
+      staticView.unmount();
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+    }
   });
 
-  it("phase-locks multiple frameClock subscribers onto a single shared rAF and cleans up on unsubscribe", () => {
+  it("phase-locks multiple frameClock subscribers onto a single shared rAF (~30fps idle, 60fps active) and cleans up on unsubscribe", () => {
     resetFrameClockForTests();
     const rafCallbacks: FrameRequestCallback[] = [];
     const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
@@ -4111,19 +4140,19 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
       expect(tickA).toHaveBeenCalledTimes(1);
       expect(tickB).toHaveBeenCalledTimes(1);
 
-      // 32ms later in calm idle -> skipped
-      rafCallbacks.shift()?.(132);
+      // 17ms later in calm idle -> skipped (every 2nd VSync = ~30fps)
+      rafCallbacks.shift()?.(117);
       expect(tickA).toHaveBeenCalledTimes(1);
       expect(tickB).toHaveBeenCalledTimes(1);
 
-      // 50ms later -> both fire on exact same VSync
-      rafCallbacks.shift()?.(150);
+      // 33ms later -> both fire on exact same VSync (~30fps smooth idle)
+      rafCallbacks.shift()?.(133);
       expect(tickA).toHaveBeenCalledTimes(2);
       expect(tickB).toHaveBeenCalledTimes(2);
 
       // Activity wakes clock immediately to 60fps
       notifyFrameActivity(500);
-      rafCallbacks.shift()?.(166);
+      rafCallbacks.shift()?.(149);
       expect(tickA).toHaveBeenCalledTimes(3);
       expect(tickB).toHaveBeenCalledTimes(3);
 
@@ -4135,6 +4164,53 @@ describe("Wave 9: GPU, VRAM, frame-pacing & offscreen pause optimizations", () =
       resetFrameClockForTests();
       rafSpy.mockRestore();
       cancelSpy.mockRestore();
+    }
+  });
+
+  it("omits 4-tap purple rim uniforms from OlruggioRig fragment shader and keeps clean GLSL bottomFade", async () => {
+    const px = motionValue(0);
+    const py = motionValue(0);
+    const shaderSources: string[] = [];
+    const mockGl = createMockWebgl2LbsContext();
+    mockGl.shaderSource.mockImplementation((_shader: unknown, src: string) => {
+      shaderSources.push(src);
+    });
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((type: string) =>
+        type === "webgl2" ? (mockGl as unknown as WebGL2RenderingContext) : null,
+      );
+    const OriginalImage = globalThis.Image;
+    vi.stubGlobal("Image", makeMockRigImageClass(563, 889));
+
+    try {
+      const { container, unmount } = render(
+        <OlruggioRig
+          fallbackSrc="character-full.png"
+          alt="Оругио"
+          width={563}
+          height={889}
+          entered={true}
+          isEngaged={false}
+          nudgeCount={0}
+          pointerX={px}
+          pointerY={py}
+          enablePointerFx={true}
+          prefersReducedMotion={false}
+        />,
+      );
+      await waitFor(() => {
+        expect(container.querySelector('[data-rig-active="true"]')).toBeInTheDocument();
+      });
+      const fragSrc = shaderSources.find((s) => s.includes("gl_FragColor")) ?? "";
+      expect(fragSrc).toContain("bottomFade");
+      expect(fragSrc).not.toContain("u_rimStrength");
+      expect(fragSrc).not.toContain("u_texelSize");
+      expect(fragSrc).not.toContain("rimMask");
+      unmount();
+    } finally {
+      getContextSpy.mockRestore();
+      vi.stubGlobal("Image", OriginalImage);
     }
   });
 

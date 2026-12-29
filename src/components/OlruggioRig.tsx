@@ -44,8 +44,6 @@ export interface OlruggioRigProps {
 
 const GRID_COLS = 24;
 const GRID_ROWS = 36;
-const TEXEL_SIZE_X = 1 / 563;
-const TEXEL_SIZE_Y = 1 / 889;
 
 const BONE_ORDER = [
   "00_legs",
@@ -167,8 +165,6 @@ uniform sampler2D u_sprite;
 uniform sampler2D u_blinkTex;
 uniform float u_blink;
 uniform float u_debugWeights;
-uniform vec2 u_texelSize;
-uniform float u_rimStrength;
 
 varying vec2 v_uv;
 varying float v_posY;
@@ -177,23 +173,13 @@ varying vec3 v_weightsB;
 
 void main() {
   vec4 base = texture2D(u_sprite, v_uv);
-  vec4 blink = texture2D(u_blinkTex, v_uv);
   float b = clamp(u_blink, 0.0, 1.0);
-  // Premultiplied Porter-Duff composite in exact deformed UV space
-  vec4 col = blink * b + base * (1.0 - blink.a * b);
-
-  // Free in-shader amethyst moonlight silhouette rim (zero live CSS drop-shadow passes)
-  vec2 rimStep = u_texelSize * 2.4;
-  float nA = max(
-    max(texture2D(u_sprite, clamp(v_uv + vec2(rimStep.x, 0.0), 0.0, 1.0)).a,
-        texture2D(u_sprite, clamp(v_uv - vec2(rimStep.x, 0.0), 0.0, 1.0)).a),
-    max(texture2D(u_sprite, clamp(v_uv + vec2(0.0, rimStep.y), 0.0, 1.0)).a,
-        texture2D(u_sprite, clamp(v_uv - vec2(0.0, rimStep.y), 0.0, 1.0)).a)
-  );
-  float rimMask = clamp(nA - col.a, 0.0, 1.0) * u_rimStrength;
-  vec3 rimColor = vec3(0.72, 0.48, 0.99);
-  col.rgb += rimColor * rimMask;
-  col.a = clamp(col.a + rimMask, 0.0, 1.0);
+  vec4 col = base;
+  if (b > 0.001) {
+    vec4 blink = texture2D(u_blinkTex, v_uv);
+    // Premultiplied Porter-Duff composite in exact deformed UV space (clean manga ink edge, zero outline rim)
+    col = blink * b + base * (1.0 - blink.a * b);
+  }
 
   if (u_debugWeights > 0.5 && col.a > 0.05) {
     float wLegs = max(0.0, 1.0 - (v_weightsA.x + v_weightsA.y + v_weightsB.x + v_weightsB.y + v_weightsB.z));
@@ -553,8 +539,6 @@ export function OlruggioRig({
     const uBlinkTexLoc = ctx.getUniformLocation(program, "u_blinkTex");
     const uBlinkLoc = ctx.getUniformLocation(program, "u_blink");
     const uDebugWeightsLoc = ctx.getUniformLocation(program, "u_debugWeights");
-    const uTexelSizeLoc = ctx.getUniformLocation(program, "u_texelSize");
-    const uRimStrengthLoc = ctx.getUniformLocation(program, "u_rimStrength");
 
     const indices = buildGridIndices(GRID_COLS, GRID_ROWS);
     const vertexBuffer = ctx.createBuffer();
@@ -639,7 +623,9 @@ export function OlruggioRig({
       ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MAG_FILTER, ctx.LINEAR);
       ctx.texImage2D(ctx.TEXTURE_2D, 0, ctx.RGBA, ctx.RGBA, ctx.UNSIGNED_BYTE, img);
       if (isWebgl2) {
-        ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MIN_FILTER, ctx.LINEAR_MIPMAP_LINEAR);
+        // LINEAR_MIPMAP_NEAREST preserves crisp manga lineart while halving fragment texture taps vs trilinear
+        const mipFilter = ctx.LINEAR_MIPMAP_NEAREST ?? ctx.LINEAR_MIPMAP_LINEAR;
+        ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MIN_FILTER, mipFilter);
         ctx.generateMipmap(ctx.TEXTURE_2D);
       } else {
         ctx.texParameteri(ctx.TEXTURE_2D, ctx.TEXTURE_MIN_FILTER, ctx.LINEAR);
@@ -813,11 +799,7 @@ export function OlruggioRig({
 
     const drawFrame = () => {
       if (disposed || contextLost || !assetsLoaded) return;
-      ctx.useProgram(program);
-      ctx.clearColor(0, 0, 0, 0);
       ctx.clear(ctx.COLOR_BUFFER_BIT);
-      ctx.disable(ctx.DEPTH_TEST);
-      ctx.disable(ctx.BLEND);
 
       ctx.uniform4fv(uBoneRow0Loc, row0Buf);
       ctx.uniform4fv(uBoneRow1Loc, row1Buf);
@@ -825,20 +807,9 @@ export function OlruggioRig({
       ctx.uniform1f(uGustLoc, effectiveGust);
       ctx.uniform1f(uEngageLoc, smoothEngage);
       ctx.uniform1f(uPhysicsLoc, debugTuningRef.current.physicsScale);
-      ctx.uniform1i(uSpriteLoc, 0);
-      ctx.uniform1i(uBlinkTexLoc, 1);
       ctx.uniform1f(uBlinkLoc, blinkOpacity);
       ctx.uniform1f(uDebugWeightsLoc, showWeightsRef.current ? 1.0 : 0.0);
-      ctx.uniform2f(uTexelSizeLoc, TEXEL_SIZE_X, TEXEL_SIZE_Y);
-      ctx.uniform1f(uRimStrengthLoc, 0.42 + smoothEngage * 0.28 + effectiveGust * 0.22);
 
-      ctx.activeTexture(ctx.TEXTURE0);
-      ctx.bindTexture(ctx.TEXTURE_2D, spriteTexture);
-      ctx.activeTexture(ctx.TEXTURE1);
-      ctx.bindTexture(ctx.TEXTURE_2D, blinkTexture);
-
-      ctx.bindBuffer(ctx.ARRAY_BUFFER, vertexBuffer);
-      ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, indexBuffer);
       ctx.drawElements(ctx.TRIANGLES, indices.length, ctx.UNSIGNED_SHORT, 0);
     };
 
@@ -867,7 +838,6 @@ export function OlruggioRig({
         effectiveGust > 0.02 ||
         gustRef.current > 0.01 ||
         pendingGustImpulseRef.current > 0 ||
-        blinkOpacity > 0.01 ||
         now - lastPtrActivityMs < 950
       );
     };
@@ -1008,6 +978,16 @@ export function OlruggioRig({
         uploadPremultipliedTexture(ctx.TEXTURE0, spriteTexture, spriteImg);
         uploadPremultipliedTexture(ctx.TEXTURE1, blinkTexture, blinkImg);
 
+        // Bind static GL state once instead of re-issuing redundant state calls every frame
+        ctx.useProgram(program);
+        ctx.clearColor(0, 0, 0, 0);
+        ctx.disable(ctx.DEPTH_TEST);
+        ctx.disable(ctx.BLEND);
+        ctx.uniform1i(uSpriteLoc, 0);
+        ctx.uniform1i(uBlinkTexLoc, 1);
+        ctx.bindBuffer(ctx.ARRAY_BUFFER, vertexBuffer);
+        ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, indexBuffer);
+
         assetsLoaded = true;
         container.dataset.rigLoop = "paused";
         resizeCanvas();
@@ -1111,6 +1091,7 @@ export function OlruggioRig({
         <canvas
           ref={canvasRef}
           aria-hidden="true"
+          style={{ willChange: "transform", contain: "strict" }}
           className={`pointer-events-none absolute inset-0 block h-full w-full ${
             showRig ? "opacity-100" : "opacity-0"
           }`}

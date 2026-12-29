@@ -401,7 +401,7 @@ export function BioCard({
               rotateX,
               rotateY,
               transformPerspective: 1100,
-              transformStyle: "preserve-3d",
+              transformStyle: cardEngaged ? "preserve-3d" : "flat",
             }
           : enableTouchAmbient && scrollTiltX
             ? {

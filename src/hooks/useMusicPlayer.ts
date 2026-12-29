@@ -179,7 +179,9 @@ export function useMusicPlayer(config: PlaylistConfig): MusicPlayerState {
     };
     const handleTimeUpdate = () => {
       if (Number.isFinite(el.currentTime) && el.currentTime >= 0) {
-        setCurrentTime(el.currentTime);
+        // Quantize to whole seconds so the 1-second mm:ss readout & seek bar don't trigger 4x/sec React renders
+        const wholeSec = Math.floor(el.currentTime);
+        setCurrentTime((prev) => (Math.floor(prev) === wholeSec ? prev : wholeSec));
       }
       syncDuration();
     };
